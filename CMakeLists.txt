@@ -14,6 +14,8 @@ add_subdirectory(examples)
 add_subdirectory(lib/FatFs_SPI build)
 add_subdirectory(lib/pico_w)
 #add_subdirectory(lib/pico_w/wifi/ntp_client)
+add_subdirectory(lib/lvgl)
+add_subdirectory(lib/mpu6050)
 
 # add a header directory
 include_directories(examples)
@@ -24,6 +26,11 @@ include_directories(./lib/RTC)
 include_directories(./lib/led)
 include_directories(./lib/pico_w/wifi)
 include_directories(./lib/pico_w/wifi/ntp_client)
+include_directories(./lib/lvgl)
+
+# add_library(haw_mpu6050 STATIC src/MPU6050.c)
+# target_include_directories(haw_mpu6050 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+# target_link_libraries(haw_mpu6050 PUBLIC pico_stdlib hardware_i2c)
 
 # generate an executable file
 add_executable(epd
@@ -38,4 +45,4 @@ pico_enable_stdio_uart(epd 1)
 # create map/bin/hex/uf2 file etc.
 pico_add_extra_outputs(epd)
 
-target_link_libraries(epd pico_low_power examples ePaper GUI led Fonts Config RTC FatFs_SPI picow_ntp_client_poll)
+target_link_libraries(epd LVGL pico_low_power examples ePaper GUI led Fonts Config RTC FatFs_SPI picow_ntp_client_poll haw_mpu6050)
