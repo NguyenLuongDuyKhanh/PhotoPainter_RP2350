@@ -3,6 +3,7 @@
 aux_source_directory(. DIR_GUI_SRCS)
 
 include_directories(../Config)
+include_directories(../Logger)
 
 # Generate the link library
 add_library(GUI ${DIR_GUI_SRCS})

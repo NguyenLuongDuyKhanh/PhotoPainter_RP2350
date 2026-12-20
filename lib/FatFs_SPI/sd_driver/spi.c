@@ -19,6 +19,7 @@ specific language governing permissions and limitations under the License.
 #include "pico/sem.h"
 //
 #include "my_debug.h"
+#include "log.h"
 //
 #include "spi.h"
 
@@ -141,19 +142,18 @@ bool my_spi_init(spi_t *pSPI) {
         spi_init(pSPI->hw_inst, 100 * 1000);
         spi_set_format(pSPI->hw_inst, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
         // PhotoPainter_RP2350
-        printf("Init SPI\n");
-        printf("hw_inst=%d\n", pSPI->hw_inst);
-        printf("pSPI=%p\n", pSPI);
-        printf("MISO=%d\n", pSPI->miso_gpio);
-        printf("MOSI=%d\n", pSPI->mosi_gpio);
-        printf("SCK=%d\n", pSPI->sck_gpio);
+        LOG_DEBUG("Init SPI");
+        LOG_DEBUG("hw_inst=%d", pSPI->hw_inst);
+        LOG_DEBUG("pSPI=%p", pSPI);
+        LOG_DEBUG("MISO=%d", pSPI->miso_gpio);
+        LOG_DEBUG("MOSI=%d", pSPI->mosi_gpio);
+        LOG_DEBUG("SCK=%d", pSPI->sck_gpio);
         gpio_set_function(pSPI->miso_gpio, GPIO_FUNC_SPI);
         // gpio_set_function(pSPI->mosi_gpio, GPIO_FUNC_SPI);
         // gpio_set_function(pSPI->sck_gpio, GPIO_FUNC_SPI);
         gpio_set_function(3, GPIO_FUNC_SPI);
         gpio_set_function(2, GPIO_FUNC_SPI);
-        printf("Init SPI okay\n");
-        my_printf("Init SPI okay\n");
+        LOG_INFO("Init SPI okay");
         // ss_gpio is initialized in sd_init_driver()
 
         // Slew rate limiting levels for GPIO outputs.
@@ -225,7 +225,7 @@ bool my_spi_init(spi_t *pSPI) {
         pSPI->initialized = true;
         spi_unlock(pSPI);
     }
-    printf("my_spi_init mutex_exit\n");
+    LOG_DEBUG("my_spi_init mutex_exit");
     // PhotoPainter_RP2350
     // mutex_exit(&my_spi_init_mutex);
     return true;

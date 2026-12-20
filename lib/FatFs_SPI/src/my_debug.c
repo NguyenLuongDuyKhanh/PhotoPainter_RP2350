@@ -11,8 +11,8 @@ under the License is distributed on an AS IS BASIS, WITHOUT WARRANTIES OR
 CONDITIONS OF ANY KIND, either express or implied. See the License for the 
 specific language governing permissions and limitations under the License.
 */
-#include <stdio.h>
 #include <stdarg.h>
+#include <string.h>
 #include "my_debug.h"
 
 void my_printf(const char *pcFormat, ...) {
@@ -21,16 +21,18 @@ void my_printf(const char *pcFormat, ...) {
     va_start(xArgs, pcFormat);
     vsnprintf(pcBuffer, sizeof(pcBuffer), pcFormat, xArgs);
     va_end(xArgs);
-    printf("%s", pcBuffer);
-    fflush(stdout);
+    size_t len = strlen(pcBuffer);
+    while (len > 0 && (pcBuffer[len - 1] == '\r' || pcBuffer[len - 1] == '\n')) {
+        pcBuffer[--len] = '\0';
+    }
+    LOG_DEBUG("%s", pcBuffer);
 }
 
 
 void my_assert_func(const char *file, int line, const char *func,
                     const char *pred) {
-    printf("assertion \"%s\" failed: file \"%s\", line %d, function: %s\n",
-           pred, file, line, func);
-    fflush(stdout);
+    LOG_ERROR("assertion \"%s\" failed: file \"%s\", line %d, function: %s",
+              pred, file, line, func);
     __asm volatile("cpsid i" : : : "memory"); /* Disable global interrupts. */
     while (1) {
         __asm("bkpt #0");

@@ -29,7 +29,8 @@ specific language governing permissions and limitations under the License.
 #define vPortFree free
 #define ffconfigMAX_FILENAME 250
 #define configASSERT myASSERT
-#define FF_PRINTF printf
+#include "log.h"
+#define FF_PRINTF LOG_INFO
 #define pdFREERTOS_ERRNO_NONE 0
 #define FF_EOF (-1)
 #define FF_SEEK_SET 0

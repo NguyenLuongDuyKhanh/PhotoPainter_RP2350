@@ -28,6 +28,7 @@
 #
 ******************************************************************************/
 #include "DEV_Config.h"
+#include "log.h"
 
 
 /**
@@ -165,7 +166,7 @@ UBYTE DEV_Module_Init(void)
 	// GPIO Config
 	DEV_GPIO_Init();
 
-    printf("DEV_Module_Init OK \r\n");
+    LOG_INFO("DEV_Module_Init OK");
 	return 0;
 }
 
@@ -176,5 +177,5 @@ Info:
 ******************************************************************************/
 void DEV_Module_Exit(void)
 {
-	printf("Module exit \r\n");
+	LOG_INFO("Module exit");
 }

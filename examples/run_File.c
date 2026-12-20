@@ -2,6 +2,7 @@
 #include "f_util.h"
 #include "pico/stdlib.h"
 #include "hw_config.h"
+#include "log.h"
 
 #include <stdio.h>
 #include <stdlib.h> // malloc() free()
@@ -11,6 +12,14 @@ const char *fileList = "fileList.txt";          // Picture names store files
 const char *fileListNew = "fileListNew.txt";    // Sort good picture name temporarily store file
 char pathName[fileLen];                         // The name of the picture to display
 int scanFileNum = 0;                            // The number of images scanned
+
+static void trim_line_endings(char *line)
+{
+    size_t len = strlen(line);
+    while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == '\n')) {
+        line[--len] = '\0';
+    }
+}
 
 static sd_card_t *sd_get_by_name(const char *const name) {
     for (size_t i = 0; i < sd_get_num(); ++i)
@@ -37,12 +46,12 @@ void run_mount() {
     if (!arg1) arg1 = sd_get_by_num(0)->pcName;
     FATFS *p_fs = sd_get_fs_by_name(arg1);
     if (!p_fs) {
-        printf("Unknown logical drive number: \"%s\"\n", arg1);
+        LOG_ERROR("Unknown logical drive number: \"%s\"", arg1);
         return;
     }
     FRESULT fr = f_mount(p_fs, arg1, 1);
     if (FR_OK != fr) {
-        printf("f_mount error: %s (%d)\n", FRESULT_str(fr), fr);
+        LOG_ERROR("f_mount error: %s (%d)", FRESULT_str(fr), fr);
         return;
     }
     sd_card_t *pSD = sd_get_by_name(arg1);
@@ -61,12 +70,12 @@ void run_unmount() {
     if (!arg1) arg1 = sd_get_by_num(0)->pcName;
     FATFS *p_fs = sd_get_fs_by_name(arg1);
     if (!p_fs) {
-        printf("Unknown logical drive number: \"%s\"\n", arg1);
+        LOG_ERROR("Unknown logical drive number: \"%s\"", arg1);
         return;
     }
     FRESULT fr = f_unmount(arg1);
     if (FR_OK != fr) {
-        printf("f_unmount error: %s (%d)\n", FRESULT_str(fr), fr);
+        LOG_ERROR("f_unmount error: %s (%d)", FRESULT_str(fr), fr);
         return;
     }
     sd_card_t *pSD = sd_get_by_name(arg1);
@@ -84,29 +93,30 @@ static void run_cat(const char *path) {
     // char *arg1 = strtok(NULL, " ");
     if (!path) 
     {
-        printf("Missing argument\n");
+        LOG_ERROR("Missing argument");
         return;
     }
     FIL fil;
     FRESULT fr = f_open(&fil, path, FA_READ);
     if (FR_OK != fr) 
     {
-        printf("f_open error: %s (%d)\n", FRESULT_str(fr), fr);
+        LOG_ERROR("f_open error: %s (%d)", FRESULT_str(fr), fr);
         return;
     }
     char buf[256];
     int i=0;
     while (f_gets(buf, sizeof buf, &fil)) 
     {
-        printf("%5d,%s", ++i,buf);
+        trim_line_endings(buf);
+        LOG_DEBUG("%5d,%s", ++i, buf);
     }
 
-    printf("The number of file names read is %d",i);
+    LOG_INFO("The number of file names read is %d", i);
     scanFileNum = i;
 
     fr = f_close(&fil);
     if (FR_OK != fr) 
-        printf("f_open error: %s (%d)\n", FRESULT_str(fr), fr);
+        LOG_ERROR("f_open error: %s (%d)", FRESULT_str(fr), fr);
 }
 
 /* 
@@ -124,19 +134,19 @@ void ls(const char *dir) {
     } else {
         fr = f_getcwd(cwdbuf, sizeof cwdbuf);
         if (FR_OK != fr) {
-            printf("f_getcwd error: %s (%d)\n", FRESULT_str(fr), fr);
+            LOG_ERROR("f_getcwd error: %s (%d)", FRESULT_str(fr), fr);
             return;
         }
         p_dir = cwdbuf;
     }
-    printf("Directory Listing: %s\n", p_dir);
+    LOG_INFO("Directory Listing: %s", p_dir);
     DIR dj;      /* Directory object */
     FILINFO fno; /* File information */
     memset(&dj, 0, sizeof dj);
     memset(&fno, 0, sizeof fno);
     fr = f_findfirst(&dj, &fno, p_dir, "*");
     if (FR_OK != fr) {
-        printf("f_findfirst error: %s (%d)\n", FRESULT_str(fr), fr);
+        LOG_ERROR("f_findfirst error: %s (%d)", FRESULT_str(fr), fr);
         return;
     }
     while (fr == FR_OK && fno.fname[0]) { /* Repeat while an item is found */
@@ -156,7 +166,7 @@ void ls(const char *dir) {
         }
         /* Create a string that includes the file name, the file size and the
          attributes string. */
-        printf("%s [%s] [size=%llu]\n", fno.fname, pcAttrib, fno.fsize);
+        LOG_INFO("%s [%s] [size=%llu]", fno.fname, pcAttrib, fno.fsize);
 
         fr = f_findnext(&dj, &fno); /* Search for next item */
     }
@@ -179,19 +189,19 @@ void ls2file(const char *dir, const char *path) {
     } else {
         fr = f_getcwd(cwdbuf, sizeof cwdbuf);
         if (FR_OK != fr) {
-            printf("f_getcwd error: %s (%d)\n", FRESULT_str(fr), fr);
+            LOG_ERROR("f_getcwd error: %s (%d)", FRESULT_str(fr), fr);
             return;
         }
         p_dir = cwdbuf;
     }
-    printf("Directory Listing: %s\n", p_dir);
+    LOG_INFO("Directory Listing: %s", p_dir);
     DIR dj;      /* Directory object */
     FILINFO fno; /* File information */
     memset(&dj, 0, sizeof dj);
     memset(&fno, 0, sizeof fno);
     fr = f_findfirst(&dj, &fno, p_dir, "*");
     if (FR_OK != fr) {
-        printf("f_findfirst error: %s (%d)\n", FRESULT_str(fr), fr);
+        LOG_ERROR("f_findfirst error: %s (%d)", FRESULT_str(fr), fr);
         return;
     }
 
@@ -226,11 +236,11 @@ void ls2file(const char *dir, const char *path) {
         fr = f_findnext(&dj, &fno); /* Search for next item */
     }
     // f_printf(&fil, "}");
-    // printf("The number of file names written is: %d\n" ,filNum);
+    // LOG_INFO("The number of file names written is: %d", filNum);
     // scanFileNum = filNum;
     fr = f_close(&fil);
     if (FR_OK != fr) {
-        printf("f_close error: %s (%d)\n", FRESULT_str(fr), fr);
+        LOG_ERROR("f_close error: %s (%d)", FRESULT_str(fr), fr);
     }
     f_closedir(&dj);
 }
@@ -243,7 +253,7 @@ void ls2file(const char *dir, const char *path) {
 */
 void sdInitTest(void)
 {
-    puts("Hello, world!");
+    LOG_INFO("Hello, world!");
 
     // See FatFs - Generic FAT Filesystem Module, "Application Interface",
     // http://elm-chan.org/fsw/ff/00index_e.html
@@ -256,15 +266,15 @@ void sdInitTest(void)
     if (FR_OK != fr && FR_EXIST != fr)
         panic("f_open(%s) error: %s (%d)\n", filename, FRESULT_str(fr), fr);
     if (f_printf(&fil, "Hello, world!\n") < 0) {
-        printf("f_printf failed\n");
+        LOG_ERROR("f_printf failed");
     }
     fr = f_close(&fil);
     if (FR_OK != fr) {
-        printf("f_close error: %s (%d)\n", FRESULT_str(fr), fr);
+        LOG_ERROR("f_close error: %s (%d)", FRESULT_str(fr), fr);
     }
     f_unmount(pSD->pcName);
 
-    puts("Goodbye, world!");
+    LOG_INFO("Goodbye, world!");
 }
 
 /* 
@@ -313,7 +323,7 @@ void sdScanDir(void)
     run_mount();
 
     ls2file("0:/pic", fileList);
-    printf("ls %s\r\n", fileList);
+    LOG_DEBUG("ls %s", fileList);
     run_cat(fileList);
 
     run_unmount();
@@ -334,17 +344,17 @@ void fil2array(int index)
 
     fr =  f_open(&fil, fileList, FA_READ);
     if(FR_OK != fr && FR_EXIST != fr) {
-        printf("fil2array open error\r\n");
+        LOG_ERROR("fil2array open error");
         run_unmount();
         return;
     }
 
-    // printf("ls array path\r\n");
+    // LOG_INFO("ls array path");
     for(int i=0; i<index; i++) {
         if(f_gets(pathName, 999, &fil) == NULL) {
             break;
         }
-        // printf("%s", pathName[i]);
+        // LOG_INFO("%s", pathName[i]);
     }
 
     f_close(&fil);
@@ -367,12 +377,12 @@ static void setPathIndex(int index)
 
     fr =  f_open(&fil, "index.txt", FA_OPEN_ALWAYS | FA_WRITE);
     if(FR_OK != fr && FR_EXIST != fr) {
-        printf("setPathIndex open error\r\n");
+        LOG_ERROR("setPathIndex open error");
         run_unmount();
         return;
     }
     f_printf(&fil, "%d\r\n", index);
-    printf("set index is %d\r\n", index);
+    LOG_INFO("set index is %d", index);
 
     f_close(&fil);
     run_unmount();
@@ -397,7 +407,7 @@ static int getPathIndex(void)
 
     fr =  f_open(&fil, "index.txt", FA_READ);
     if(FR_OK != fr && FR_EXIST != fr) {
-        printf("getPathIndex open error\r\n");
+        LOG_ERROR("getPathIndex open error");
         run_unmount();
         return 0;
     }
@@ -406,14 +416,14 @@ static int getPathIndex(void)
     if(index > scanFileNum) 
     {
         index = 1;
-        printf("get index over scanFileNum\r\n");    
+        LOG_ERROR("get index over scanFileNum");
     }
     if(index < 1)
     {
         index = 1;
-        printf("get index over one\r\n");  
+        LOG_ERROR("get index over one");
     }
-    printf("get index is %d\r\n", index);
+    LOG_INFO("get index is %d", index);
     
     f_close(&fil);
     run_unmount();
@@ -432,16 +442,16 @@ void setFilePath(void)
     int index = 1;
 
     if(isFileExist("index.txt")) {
-        printf("index.txt is exist\r\n");
+        LOG_INFO("index.txt is exist");
         index = getPathIndex();
     }
     else {
-        printf("creat and set Index 0\r\n");    
+        LOG_INFO("create and set index 0");
         setPathIndex(1);
     }
     
     fil2array(index);
-    printf("setFilePath is %s\r\n", pathName);
+    LOG_INFO("setFilePath is %s", pathName);
 }
 
 /* 
@@ -459,7 +469,7 @@ void updatePathIndex(void)
     if(index > scanFileNum)
         index = 1;
     setPathIndex(index);
-    printf("updatePathIndex index is %d\r\n", index);
+    LOG_INFO("updatePathIndex index is %d", index);
 }
 
 /* 
@@ -480,7 +490,7 @@ char isFileExist(const char *path)
 
     fr =  f_open(&fil, path, FA_READ);
     if(FR_OK != fr && FR_EXIST != fr) {
-        printf("%s is not exist\r\n", path);
+        LOG_ERROR("%s is not exist", path);
         run_unmount();
         return 0;
     }
@@ -621,8 +631,8 @@ char file_temporary_gets(char temp[][fileLen], const char *path)
 
     fr =  f_open(&fil, path, FA_READ);
     if(FR_OK != fr && FR_EXIST != fr) {
-        printf("Error opening temporary file\r\n");
-        printf("f_close error: %s (%d)\n", FRESULT_str(fr), fr);
+        LOG_ERROR("Error opening temporary file");
+        LOG_ERROR("f_close error: %s (%d)", FRESULT_str(fr), fr);
         run_unmount();
         return -1;
     }
@@ -700,7 +710,7 @@ int Temporary_file(char temp[][10], int count)
         sprintf(str2, "%d", i);
         strcat(temp[i], str2);
     }
-    printf("Total number of temporary file names generated: %d\r\n",k);
+    LOG_INFO("Total number of temporary file names generated: %d", k);
     return i;
 }
 
@@ -715,26 +725,26 @@ void file_rm_ren(char temp[][10], int count)
 {
     FRESULT fr; /* Return value */
 
-    printf("remove temporary file\r\n");
+    LOG_INFO("remove temporary file");
     for(int i=0; i<count; i++)
     {
         fr = f_unlink(temp[i]);
         if (FR_OK != fr) 
         {
-            printf("f_unlink error: %s (%d)\n", FRESULT_str(fr), fr);
+            LOG_ERROR("f_unlink error: %s (%d)", FRESULT_str(fr), fr);
         }
     }
 
-    printf("remove fileList\r\n");
+    LOG_INFO("remove fileList");
     fr = f_unlink(fileList);
     if (FR_OK != fr) {
-        printf("f_unlink error: %s (%d)\n", FRESULT_str(fr), fr);
+        LOG_ERROR("f_unlink error: %s (%d)", FRESULT_str(fr), fr);
     }
 
-    printf("rename fileListNew to fileList\r\n");
+    LOG_INFO("rename fileListNew to fileList");
     fr = f_rename(fileListNew, fileList);
     if (FR_OK != fr) {
-        printf("f_rename error: %s (%d)\n", FRESULT_str(fr), fr);
+        LOG_ERROR("f_rename error: %s (%d)", FRESULT_str(fr), fr);
     }
 }
 
@@ -758,7 +768,7 @@ void file_sort()
 
     fr =  f_open(&fil, fileList, FA_READ);
     if(FR_OK != fr && FR_EXIST != fr) {
-        printf("file open error2\r\n");
+        LOG_ERROR("file open error2");
         run_unmount();
         return;
     }
@@ -782,7 +792,7 @@ void file_sort()
         custom_qsort(temp, 0, scanFileNum1-1);
         fr = f_close(&fil);
         if (FR_OK != fr) {
-            printf("f_close error: %s (%d)\n", FRESULT_str(fr), fr);
+            LOG_ERROR("f_close error: %s (%d)", FRESULT_str(fr), fr);
         }
 
         fr =  f_open(&fil, fileList, FA_CREATE_ALWAYS | FA_WRITE);
@@ -793,7 +803,7 @@ void file_sort()
 
         fr = f_close(&fil);
         if (FR_OK != fr) {
-            printf("f_close error: %s (%d)\n", FRESULT_str(fr), fr);
+            LOG_ERROR("f_close error: %s (%d)", FRESULT_str(fr), fr);
         }
     }
     else
@@ -815,12 +825,12 @@ void file_sort()
             }
             file_temporary_puts(templist2, scanFileNum1, Temporary_file_name[file_count1++]);
             DEV_Delay_ms(1);
-            // printf("js = %d   scanFileNum1 = %d \r\n", js++, scanFileNum1);
+            // LOG_DEBUG("js = %d   scanFileNum1 = %d", js++, scanFileNum1);
         }while(scanFileNum1 == fileNumber/2 && !f_eof(&fil));
 
         fr = f_close(&fil);
         if (FR_OK != fr) {
-            printf("f_close error: %s (%d)\n", FRESULT_str(fr), fr);
+            LOG_ERROR("f_close error: %s (%d)", FRESULT_str(fr), fr);
         }
 
         fr =  f_open(&fil, fileListNew, FA_CREATE_ALWAYS | FA_WRITE);
@@ -845,11 +855,11 @@ void file_sort()
             }
             file_puts(templist1, scanFileNum2, &fil);
             DEV_Delay_ms(1);
-            // printf("js1 = %d \r\n", js++);
+            // LOG_DEBUG("js1 = %d", js++);
         }
         fr = f_close(&fil);
         if (FR_OK != fr) {
-            printf("f_close error: %s (%d)\n", FRESULT_str(fr), fr);
+            LOG_ERROR("f_close error: %s (%d)", FRESULT_str(fr), fr);
         }
 
         file_rm_ren(Temporary_file_name, file_count);

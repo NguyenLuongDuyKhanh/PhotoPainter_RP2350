@@ -23,9 +23,9 @@ specific language governing permissions and limitations under the License.
 //
 #include "f_util.h"
 #include "ff_stdio.h"
+#include "log.h"
 
 #define TRACE_PRINTF(fmt, args...) {}
-//#define TRACE_PRINTF printf
 
 static BYTE posix2mode(const char *pcMode) {
     if (0 == strcmp("r", pcMode)) return FA_READ;
@@ -396,7 +396,7 @@ FF_FILE *ff_truncate(const char *pcFileName, long lTruncateSize) {
     }
     FRESULT fr = f_open(fp, pcFileName, FA_OPEN_APPEND | FA_WRITE);
     if (FR_OK != fr)
-        printf("%s: f_open error: %s (%d)\n", __func__, FRESULT_str(fr), fr);
+        LOG_ERROR("%s: f_open error: %s (%d)", __func__, FRESULT_str(fr), fr);
     errno = fresult2errno(fr);
     if (FR_OK != fr) return NULL;
     while (f_tell(fp) < (FSIZE_t)lTruncateSize) {
@@ -411,12 +411,12 @@ FF_FILE *ff_truncate(const char *pcFileName, long lTruncateSize) {
     fr = f_lseek(fp, lTruncateSize);
     errno = fresult2errno(fr);
     if (FR_OK != fr)
-        printf("%s: f_lseek error: %s (%d)\n", __func__, FRESULT_str(fr), fr);
+        LOG_ERROR("%s: f_lseek error: %s (%d)", __func__, FRESULT_str(fr), fr);
     if (FR_OK != fr) return NULL;
     fr = f_truncate(fp);
     if (FR_OK != fr)
-        printf("%s: f_truncate error: %s (%d)\n", __func__, FRESULT_str(fr),
-               fr);
+        LOG_ERROR("%s: f_truncate error: %s (%d)", __func__, FRESULT_str(fr),
+                  fr);
     errno = fresult2errno(fr);
     if (FR_OK == fr)
         return fp;

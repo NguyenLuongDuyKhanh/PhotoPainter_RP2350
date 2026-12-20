@@ -29,6 +29,7 @@
 #
 ******************************************************************************/
 #include "EPD_7in3f.h"
+#include "log.h"
 
 /******************************************************************************
 function :	Software reset
@@ -77,24 +78,24 @@ parameter:
 static void EPD_7IN3F_ReadBusyH(void)
 {
     int cnt = 0;
-    printf("e-Paper busy H\r\n");
+    LOG_DEBUG("e-Paper busy H");
     while(!DEV_Digital_Read(EPD_BUSY_PIN)) {      //LOW: idle, HIGH: busy
         DEV_Delay_ms(10);
         cnt++;
         if(cnt > 5000) {
-            printf("e-Paper busy H force release\r\n");
+            LOG_ERROR("e-Paper busy H force release");
             return;
         }
     }
-    printf("e-Paper busy H release\r\n");
+    LOG_DEBUG("e-Paper busy H release");
 }
 static void EPD_7IN3F_ReadBusyL(void)
 {
-    printf("e-Paper busy L\r\n");
+    LOG_DEBUG("e-Paper busy L");
     while(DEV_Digital_Read(EPD_BUSY_PIN)) {      //LOW: idle, HIGH: busy
         DEV_Delay_ms(5);
     }
-    printf("e-Paper busy L release\r\n");
+    LOG_DEBUG("e-Paper busy L release");
 }
 
 /******************************************************************************

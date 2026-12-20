@@ -43,7 +43,7 @@ float measureVBAT(void)
     const float conversion_factor = 3.3f / (1 << 12);
     uint16_t result = adc_read();
     Voltage = result * conversion_factor * 3;
-    printf("Raw value: 0x%03x, voltage: %f V\n", result, Voltage);
+    LOG_INFO("Raw value: 0x%03x, voltage: %f V", result, Voltage);
     return Voltage;
 }
 
@@ -79,32 +79,32 @@ void run_display(Time_data Time, Time_data alarmTime, char hasCard)
 
 void timer_set() {
     // Must start the aon timer if needed
-    printf("Current time: %llu\n", aon_timer_get_absolute_time());
+    LOG_INFO("Current time: %llu", aon_timer_get_absolute_time());
     if (!aon_timer_started) {
         low_power_start_aon_timer_at_time_ms(1776858754000);
         aon_timer_started = true;
     }
 #if AWAKE_TIME_MS < 10000
     // pause for at least 10s to allow the debugger to attach on power up to allow the device to be re-programmed
-    printf("Waiting a bit to allow debugger to attach\n");
+    LOG_INFO("Waiting a bit to allow debugger to attach");
     sleep_ms(10000 - AWAKE_TIME_MS);
 #endif
     //hard_assert(status_led_init());
     //status_led_set_state(true);
 
     // Scratch register survives power down
-    printf("Wake up, test run: %u\n", run_count++);
+    LOG_INFO("Wake up, test run: %u", run_count++);
 
     // Stay awake for a few seconds
-    printf("Awake for %dms\n", AWAKE_TIME_MS);
+    LOG_INFO("Awake for %dms", AWAKE_TIME_MS);
     sleep_ms(AWAKE_TIME_MS);
 
     // power off
-    printf("Low power for %dms\n", SLEEP_TIME_1MINUTE_MS);
+    LOG_INFO("Low power for %dms", SLEEP_TIME_1MINUTE_MS);
     //status_led_set_state(false);
     int rc = low_power_pstate_for_ms(SLEEP_TIME_1MINUTE_MS, NULL, NULL);
     //status_led_set_state(true);
-    printf("low_power_pstate_for_ms returned error %d\n", rc);
+    LOG_ERROR("low_power_pstate_for_ms returned error %d", rc);
     hard_assert(false); // should never get here!
 }
 
@@ -121,7 +121,7 @@ int main(void)
     // alarmTime.hours +=1;
     char isCard = 0;
   
-    printf("Init...\r\n");
+    LOG_INFO("Init...");
     if(DEV_Module_Init() != 0) {  // DEV init
         return -1;
     }
@@ -135,20 +135,20 @@ int main(void)
     gpio_set_irq_enabled_with_callback(CHARGE_STATE, GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL, true, chargeState_callback);
     /*
     if(measureVBAT() < 3.1) {   // battery power is low
-        printf("low power ...\r\n");
+        LOG_INFO("low power ...");
         PCF85063_alarm_Time_Disable();
         ledLowPower();  // LED flash for Low power
         powerOff(); // BAT off
         return 0;
     }
     else {
-        printf("work ...\r\n");
+        LOG_INFO("work ...");
         ledPowerOn();
     }
     */
     mpu6050_t mpu6050 = mpu6050_init(RTC_I2C_PORT, MPU6050_ADDRESS_A0_GND);
 if (!mpu6050_begin(&mpu6050)) {
-    printf("MPU6050 not found\n");
+    LOG_ERROR("MPU6050 not found");
     // Handle the initialization failure.
 }else{
     // Set scale of gyroscope
@@ -189,10 +189,10 @@ if (!mpu6050_begin(&mpu6050)) {
         float tempF = mpu6050_get_temperature_f(&mpu6050);
 
         // Print all the measurements
-        printf("Accelerometer: %f, %f, %f - Gyroscope: %f, %f, %f - Temperature: %f°C - Temperature: %f°F\n", accel->x, accel->y, accel->z, gyro->x, gyro->y, gyro->z, tempC, tempF);
+        LOG_DEBUG("Accelerometer: %f, %f, %f - Gyroscope: %f, %f, %f - Temperature: %f°C - Temperature: %f°F", accel->x, accel->y, accel->z, gyro->x, gyro->y, gyro->z, tempC, tempF);
 
         // Print all motion interrupt flags
-        printf("Overflow: %d - Freefall: %d - Inactivity: %d, Activity: %d, DataReady: %d\n",
+        LOG_DEBUG("Overflow: %d - Freefall: %d - Inactivity: %d, Activity: %d, DataReady: %d",
                activities->isOverflow,
                activities->isFreefall,
                activities->isInactivity,
@@ -200,7 +200,7 @@ if (!mpu6050_begin(&mpu6050)) {
                activities->isDataReady);
 
         // Print all motion detect interrupt flags
-        printf("PosX: %d - NegX: %d -- PosY: %d - NegY: %d -- PosZ: %d - NegZ: %d\n",
+        LOG_DEBUG("PosX: %d - NegX: %d -- PosY: %d - NegY: %d -- PosZ: %d - NegZ: %d",
                activities->isPosActivityOnX,
                activities->isNegActivityOnX,
                activities->isPosActivityOnY,
@@ -236,7 +236,7 @@ if (!mpu6050_begin(&mpu6050)) {
     run_display(Time, alarmTime, isCard);
     
     watchdog_disable();
-    printf("watch dog disabled and power off ...\r\n");
+    LOG_INFO("watch dog disabled and power off ...");
     timer_set();
     powerOff(); // BAT off
 

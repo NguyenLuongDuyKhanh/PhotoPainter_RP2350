@@ -13,7 +13,7 @@ specific language governing permissions and limitations under the License.
 */
 #pragma once
 
-#include <stdio.h>
+#include "log.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -19,6 +19,7 @@ target_include_directories(FatFs_SPI INTERFACE
     ff14a/source
     sd_driver
     include
+    ${CMAKE_CURRENT_LIST_DIR}/../Logger
 )
 target_link_libraries(FatFs_SPI INTERFACE
         hardware_spi

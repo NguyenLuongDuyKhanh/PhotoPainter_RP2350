@@ -1,6 +1,23 @@
 cmake_minimum_required(VERSION 3.12)
 include(pico_sdk_import.cmake)
 project(Pico_ePaper_73)
+
+set(LOG_LEVEL "DEBUG" CACHE STRING "Logging level: ERROR, INFO, or DEBUG")
+set_property(CACHE LOG_LEVEL PROPERTY STRINGS ERROR INFO DEBUG)
+string(TOUPPER "${LOG_LEVEL}" LOG_LEVEL_UPPER)
+
+if(LOG_LEVEL_UPPER STREQUAL "ERROR")
+    set(LOG_LEVEL_VALUE 1)
+elseif(LOG_LEVEL_UPPER STREQUAL "INFO")
+    set(LOG_LEVEL_VALUE 2)
+elseif(LOG_LEVEL_UPPER STREQUAL "DEBUG")
+    set(LOG_LEVEL_VALUE 3)
+else()
+    message(FATAL_ERROR "Invalid LOG_LEVEL '${LOG_LEVEL}'. Choose ERROR, INFO, or DEBUG.")
+endif()
+
+add_compile_definitions(LOG_LEVEL=${LOG_LEVEL_VALUE})
+
 pico_sdk_init()
 
 # add a compilation subdirectory

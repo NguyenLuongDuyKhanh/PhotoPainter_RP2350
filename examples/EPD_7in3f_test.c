@@ -34,30 +34,31 @@
 #include "EPD_7in3f.h"
 #include "GUI_Paint.h"
 #include "GUI_BMPfile.h"
+#include "log.h"
 
 #include <stdlib.h> // malloc() free()
 #include <string.h>
 
 int EPD_7in3f_display_BMP(const char *path, float vol)
 {
-    printf("e-Paper Init and Clear...\r\n");
+    LOG_INFO("e-Paper Init and Clear...");
     EPD_7IN3F_Init();
 
     //Create a new image cache
     UBYTE *BlackImage;
     UDOUBLE Imagesize = ((EPD_7IN3F_WIDTH % 2 == 0)? (EPD_7IN3F_WIDTH / 2 ): (EPD_7IN3F_WIDTH / 2 + 1)) * EPD_7IN3F_HEIGHT;
     if((BlackImage = (UBYTE *)malloc(Imagesize)) == NULL) {
-        printf("Failed to apply for black memory...\r\n");
+        LOG_ERROR("Failed to apply for black memory...");
         return -1;
     }
-    printf("Paint_NewImage\r\n");
+    LOG_INFO("Paint_NewImage");
     Paint_NewImage(BlackImage, EPD_7IN3F_WIDTH, EPD_7IN3F_HEIGHT, 0, EPD_7IN3F_WHITE);
     Paint_SetScale(7);
 
 #if 1
     run_mount();
 
-    printf("Display BMP\r\n");
+    LOG_INFO("Display BMP");
     Paint_SelectImage(BlackImage);
     Paint_Clear(EPD_7IN3F_WHITE);
     
@@ -74,15 +75,15 @@ int EPD_7in3f_display_BMP(const char *path, float vol)
         // Paint_DrawString_EN(10, 26, strvol, &Font16, EPD_7IN3F_BLACK, EPD_7IN3F_WHITE);
     }
 
-    printf("EPD_Display\r\n");
+    LOG_INFO("EPD_Display");
     EPD_7IN3F_Display(BlackImage);
 
     run_unmount();
 #endif
-    printf("Update Path Index...\r\n");
+    LOG_INFO("Update Path Index...");
     updatePathIndex();
 
-    printf("Goto Sleep...\r\n\r\n");
+    LOG_INFO("Goto Sleep...");
     EPD_7IN3F_Sleep();
     free(BlackImage);
     BlackImage = NULL;
@@ -92,21 +93,21 @@ int EPD_7in3f_display_BMP(const char *path, float vol)
 
 int EPD_7in3f_display(float vol)
 {
-    printf("e-Paper Init and Clear...\r\n");
+    LOG_INFO("e-Paper Init and Clear...");
     EPD_7IN3F_Init();
 
     //Create a new image cache
     UBYTE *BlackImage;
     UDOUBLE Imagesize = ((EPD_7IN3F_WIDTH % 2 == 0)? (EPD_7IN3F_WIDTH / 2 ): (EPD_7IN3F_WIDTH / 2 + 1)) * EPD_7IN3F_HEIGHT;
     if((BlackImage = (UBYTE *)malloc(Imagesize)) == NULL) {
-        printf("Failed to apply for black memory...\r\n");
+        LOG_ERROR("Failed to apply for black memory...");
         return -1;
     }
-    printf("Paint_NewImage\r\n");
+    LOG_INFO("Paint_NewImage");
     Paint_NewImage(BlackImage, EPD_7IN3F_WIDTH, EPD_7IN3F_HEIGHT, 0, EPD_7IN3F_WHITE);
     Paint_SetScale(7);
 
-    printf("Display BMP\r\n");
+    LOG_INFO("Display BMP");
     Paint_SelectImage(BlackImage);
     Paint_Clear(EPD_7IN3F_WHITE);
     
@@ -120,10 +121,10 @@ int EPD_7in3f_display(float vol)
         Paint_DrawString_EN(10, 26, strvol, &Font16, EPD_7IN3F_BLACK, EPD_7IN3F_WHITE);
     }
 
-    printf("EPD_Display\r\n");
+    LOG_INFO("EPD_Display");
     EPD_7IN3F_Display(BlackImage);
 
-    printf("Goto Sleep...\r\n\r\n");
+    LOG_INFO("Goto Sleep...");
     EPD_7IN3F_Sleep();
     free(BlackImage);
     BlackImage = NULL;
@@ -133,23 +134,23 @@ int EPD_7in3f_display(float vol)
 
 int EPD_7in3f_test(void)
 {
-    printf("e-Paper Init and Clear...\r\n");
+    LOG_INFO("e-Paper Init and Clear...");
     EPD_7IN3F_Init();
 
     //Create a new image cache
     UBYTE *BlackImage;
     UDOUBLE Imagesize = ((EPD_7IN3F_WIDTH % 2 == 0)? (EPD_7IN3F_WIDTH / 2 ): (EPD_7IN3F_WIDTH / 2 + 1)) * EPD_7IN3F_HEIGHT;
     if((BlackImage = (UBYTE *)malloc(Imagesize)) == NULL) {
-        printf("Failed to apply for black memory...\r\n");
+        LOG_ERROR("Failed to apply for black memory...");
         return -1;
     }
-    printf("Paint_NewImage\r\n");
+    LOG_INFO("Paint_NewImage");
     Paint_NewImage(BlackImage, EPD_7IN3F_WIDTH, EPD_7IN3F_HEIGHT, 0, EPD_7IN3F_WHITE);
     Paint_SetScale(7);
 
 #if 1   // Drawing on the image
     //1.Select Image
-    printf("SelectImage:BlackImage\r\n");
+    LOG_INFO("SelectImage:BlackImage");
     Paint_SelectImage(BlackImage);
     Paint_Clear(EPD_7IN3F_WHITE);
 
@@ -160,7 +161,7 @@ int EPD_7in3f_test(void)
 	vWidth = EPD_7IN3F_WIDTH/vNumber; // 480/10
 	
     // 2.Drawing on the image
-    printf("Drawing:BlackImage\r\n");
+    LOG_INFO("Drawing:BlackImage");
 	for(int i=0; i<vNumber; i++) {
 		Paint_DrawRectangle(1, 1+i*vWidth, 800, vWidth*(i+1), EPD_7IN3F_GREEN + (i % 5), DOT_PIXEL_1X1, DRAW_FILL_FULL);
 	}
@@ -171,11 +172,11 @@ int EPD_7in3f_test(void)
 		}
 	}
 
-    printf("EPD_Display\r\n");
+    LOG_INFO("EPD_Display");
     EPD_7IN3F_Display(BlackImage);
 #endif
 
-    printf("Goto Sleep...\r\n");
+    LOG_INFO("Goto Sleep...");
     EPD_7IN3F_Sleep();
     free(BlackImage);
     BlackImage = NULL;

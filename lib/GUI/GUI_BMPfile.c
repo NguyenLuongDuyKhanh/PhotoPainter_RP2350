@@ -34,6 +34,7 @@
 #include "GUI_Paint.h"
 #include "DEV_Config.h"
 #include "Debug.h"
+#include "log.h"
 
 #include <stdlib.h>	//exit()
 #include <string.h> //memset()
@@ -50,9 +51,10 @@ UBYTE GUI_ReadBmp_RGB_7Color(const char *path, UWORD Xstart, UWORD Ystart)
     FRESULT fr;
     FIL fil;
     UINT br;
-    printf("open %s", path);
+    LOG_INFO("open %s", path);
     fr = f_open(&fil, path, FA_READ);
     if (FR_OK != fr && FR_EXIST != fr) {
+        LOG_ERROR("f_open(%s) error: %s (%d)", path, FRESULT_str(fr), fr);
         panic("f_open(%s) error: %s (%d)\n", path, FRESULT_str(fr), fr);
         // exit(0);
     }
@@ -61,25 +63,25 @@ UBYTE GUI_ReadBmp_RGB_7Color(const char *path, UWORD Xstart, UWORD Ystart)
     f_lseek(&fil, 0);
     f_read(&fil, &bmpFileHeader, sizeof(BMPFILEHEADER), &br);   // sizeof(BMPFILEHEADER) must be 14
     if (br != sizeof(BMPFILEHEADER)) {
-        printf("f_read bmpFileHeader error\r\n");
-        // printf("br is %d\n", br);
+        LOG_ERROR("f_read bmpFileHeader error");
+        // LOG_DEBUG("br is %d", br);
     }
     f_read(&fil, &bmpInfoHeader, sizeof(BMPINFOHEADER), &br);   // sizeof(BMPFILEHEADER) must be 50
     if (br != sizeof(BMPINFOHEADER)) {
-        printf("f_read bmpInfoHeader error\r\n");
-        // printf("br is %d\n", br);
+        LOG_ERROR("f_read bmpInfoHeader error");
+        // LOG_DEBUG("br is %d", br);
     }
     if(bmpInfoHeader.biWidth > bmpInfoHeader.biHeight)
         Paint_SetRotate(0);
     else
         Paint_SetRotate(90);
 
-    printf("pixel = %d * %d\r\n", bmpInfoHeader.biWidth, bmpInfoHeader.biHeight);
+    LOG_INFO("pixel = %d * %d", bmpInfoHeader.biWidth, bmpInfoHeader.biHeight);
 
     // Determine if it is a monochrome bitmap
     int readbyte = bmpInfoHeader.biBitCount;
     if(readbyte != 24){
-        printf("Bmp image is not 24 bitmap!\n");
+        LOG_ERROR("Bmp image is not 24 bitmap");
     }
     // Read image data into the cache
     UWORD x, y;
@@ -88,20 +90,20 @@ UBYTE GUI_ReadBmp_RGB_7Color(const char *path, UWORD Xstart, UWORD Ystart)
     f_lseek(&fil, bmpFileHeader.bOffset);
 
     UBYTE color;
-    printf("read data\n");
+    LOG_INFO("read data");
     
     for(y = 0; y < bmpInfoHeader.biHeight; y++) {//Total display column
         for(x = 0; x < bmpInfoHeader.biWidth ; x++) {//Show a line in the line
             if(f_read(&fil, (char *)Rdata, 1, &br) != FR_OK) {
-                perror("get bmpdata:\r\n");
+                LOG_ERROR("get bmpdata");
                 break;
             }
             if(f_read(&fil, (char *)Rdata+1, 1, &br) != FR_OK) {
-                perror("get bmpdata:\r\n");
+                LOG_ERROR("get bmpdata");
                 break;
             }
             if(f_read(&fil, (char *)Rdata+2, 1, &br) != FR_OK) {
-                perror("get bmpdata:\r\n");
+                LOG_ERROR("get bmpdata");
                 break;
             }
 
@@ -131,7 +133,7 @@ UBYTE GUI_ReadBmp_RGB_7Color(const char *path, UWORD Xstart, UWORD Ystart)
         }
         watchdog_update();
     }
-    printf("close file\n");
+    LOG_INFO("close file");
     f_close(&fil);
 
     return 0;

@@ -174,6 +174,7 @@ specific language governing permissions and limitations under the License.
 #include "ff.h" /* Obtains integer types */
 //
 #include "diskio.h" /* Declarations of disk functions */  // Needed for STA_NOINIT, ...
+#include "log.h"
 
 #ifndef SD_CRC_ENABLED
 #define SD_CRC_ENABLED 1
@@ -185,7 +186,6 @@ static bool crc_on = true;
 #endif
 
 #define TRACE_PRINTF(fmt, args...)
-//#define TRACE_PRINTF printf
 
 #define TRC_PR_ADD(fmt, args...)
 //#define TRC_PR_ADD printf
@@ -194,8 +194,7 @@ static bool crc_on = true;
 /*
 #define TRACE_PRINTF2(format, ...)   \
     {                                \
-        printf(format, __VA_ARGS__); \
-        fflush(stdout);              \
+        LOG_DEBUG(format, __VA_ARGS__); \
     }
 */
 
@@ -627,7 +626,7 @@ bool sd_card_detect(sd_card_t *pSD) {
         // The socket is now empty
         pSD->m_Status |= (STA_NODISK | STA_NOINIT);
         pSD->card_type = SDCARD_NONE;
-        printf("No SD card detected!\r\n");
+        LOG_ERROR("No SD card detected!");
         return false;
     }
 }

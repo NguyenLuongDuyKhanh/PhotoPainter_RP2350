@@ -12,6 +12,7 @@ target_compile_definitions(picow_ntp_client_background PRIVATE
 target_include_directories(picow_ntp_client_background PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}
         ${CMAKE_CURRENT_LIST_DIR}/.. # for our common lwipopts
+        ${CMAKE_CURRENT_LIST_DIR}/../../../Logger
 )
 target_link_libraries(picow_ntp_client_background
         pico_cyw43_arch_lwip_threadsafe_background
@@ -26,6 +27,7 @@ target_compile_definitions(picow_ntp_client_poll PRIVATE
 target_include_directories(picow_ntp_client_poll PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}
         ${CMAKE_CURRENT_LIST_DIR}/.. # for our common lwipopts
+        ${CMAKE_CURRENT_LIST_DIR}/../../../Logger
         )
 target_link_libraries(picow_ntp_client_poll
         pico_cyw43_arch_lwip_poll

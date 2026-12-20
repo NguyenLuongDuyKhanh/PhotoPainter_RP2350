@@ -82,6 +82,8 @@ specific language governing permissions and limitations under the License.
 
 #include <stdio.h>
 #include <stdarg.h>
+#include <string.h>
+#include "log.h"
 
 void vLoggingPrintf( const char *pcFormat, ... )
 {
@@ -90,7 +92,10 @@ void vLoggingPrintf( const char *pcFormat, ... )
     va_start( xArgs, pcFormat );
 	vsnprintf( pcBuffer, sizeof(pcBuffer), pcFormat, xArgs );
 	va_end( xArgs );
-    printf("%s", pcBuffer);
-    fflush(stdout);
+    size_t len = strlen(pcBuffer);
+    while (len > 0 && (pcBuffer[len - 1] == '\r' || pcBuffer[len - 1] == '\n')) {
+        pcBuffer[--len] = '\0';
+    }
+    LOG_DEBUG("%s", pcBuffer);
 }
 /*-----------------------------------------------------------*/

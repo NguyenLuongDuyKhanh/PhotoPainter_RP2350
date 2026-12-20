@@ -10,6 +10,10 @@ target_link_libraries(mpu6050_accelerometer_and_gyro_read
     haw_mpu6050
 )
 
+target_include_directories(mpu6050_accelerometer_and_gyro_read PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/../../Logger
+)
+
 # Enable printf output for USB communication
 pico_enable_stdio_usb(mpu6050_accelerometer_and_gyro_read 1)
 pico_enable_stdio_uart(mpu6050_accelerometer_and_gyro_read 0)

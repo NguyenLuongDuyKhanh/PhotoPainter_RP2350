@@ -1,6 +1,7 @@
 #include "stdio.h"
 #include "pico/stdlib.h"
 #include "haw/MPU6050.h"
+#include "log.h"
 
 #define SENSOR_SDA_PIN 14
 #define SENSOR_SCL_PIN 15
@@ -52,8 +53,8 @@ int main()
     }
     else
     {
-        printf("%d", mpu6050_begin(&mpu6050));
-        printf("Error! MPU6050 could not be initialized. Make sure you've entered the correct address. And double check your connections.\n");
+        LOG_ERROR("Initialize result: %d", mpu6050_begin(&mpu6050));
+        LOG_ERROR("MPU6050 could not be initialized. Make sure you've entered the correct address. And double check your connections.");
         while (1)
         {
             // Endless loop
@@ -79,10 +80,10 @@ int main()
         float tempF = mpu6050_get_temperature_f(&mpu6050);
 
         // Print all the measurements
-        printf("Accelerometer: %f, %f, %f - Gyroscope: %f, %f, %f - Temperature: %f°C - Temperature: %f°F\n", accel->x, accel->y, accel->z, gyro->x, gyro->y, gyro->z, tempC, tempF);
+        LOG_DEBUG("Accelerometer: %f, %f, %f - Gyroscope: %f, %f, %f - Temperature: %f°C - Temperature: %f°F", accel->x, accel->y, accel->z, gyro->x, gyro->y, gyro->z, tempC, tempF);
 
         // Print all motion interrupt flags
-        printf("Overflow: %d - Freefall: %d - Inactivity: %d, Activity: %d, DataReady: %d\n",
+        LOG_DEBUG("Overflow: %d - Freefall: %d - Inactivity: %d, Activity: %d, DataReady: %d",
                activities->isOverflow,
                activities->isFreefall,
                activities->isInactivity,
@@ -90,7 +91,7 @@ int main()
                activities->isDataReady);
 
         // Print all motion detect interrupt flags
-        printf("PosX: %d - NegX: %d -- PosY: %d - NegY: %d -- PosZ: %d - NegZ: %d\n",
+        LOG_DEBUG("PosX: %d - NegX: %d -- PosY: %d - NegY: %d -- PosZ: %d - NegZ: %d",
                activities->isPosActivityOnX,
                activities->isNegActivityOnX,
                activities->isPosActivityOnY,
