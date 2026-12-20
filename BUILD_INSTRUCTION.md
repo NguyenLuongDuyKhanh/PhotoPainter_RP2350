@@ -10,8 +10,8 @@ Configure the project with CMake and select the logging verbosity using
 For example:
 
 ```sh
-cmake -S . -B build -DLOG_LEVEL=INFO -DPICO_BOARD=pico2_w
-cmake --build build
+cmake -S . -B build -DPICO_BOARD=pico2_w -DLOG_LEVEL=INFO 
+cmake --build build -j4
 ```
 
 Replace `INFO` with `ERROR` or `DEBUG` as needed. If `LOG_LEVEL` is omitted,

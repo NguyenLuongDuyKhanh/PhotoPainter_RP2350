@@ -8,6 +8,7 @@ target_link_libraries(mpu6050_accelerometer_and_gyro_read
     pico_stdlib
     hardware_i2c 
     haw_mpu6050
+    Logger
 )
 
 target_include_directories(mpu6050_accelerometer_and_gyro_read PRIVATE

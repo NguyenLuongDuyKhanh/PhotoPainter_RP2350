@@ -17,6 +17,7 @@ target_include_directories(picow_ntp_client_background PRIVATE
 target_link_libraries(picow_ntp_client_background
         pico_cyw43_arch_lwip_threadsafe_background
         pico_stdlib
+        Logger
         )
 
 add_library(picow_ntp_client_poll ${DIR_ntp_SRCS})
@@ -32,5 +33,6 @@ target_include_directories(picow_ntp_client_poll PRIVATE
 target_link_libraries(picow_ntp_client_poll
         pico_cyw43_arch_lwip_poll
         pico_stdlib
+        Logger
         )
 
