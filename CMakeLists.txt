@@ -2,6 +2,28 @@ cmake_minimum_required(VERSION 3.12)
 include(pico_sdk_import.cmake)
 project(Pico_ePaper_73)
 
+include(FetchContent)
+if(POLICY CMP0169)
+    cmake_policy(SET CMP0169 OLD)
+endif()
+FetchContent_Declare(
+    nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG v3.11.3
+    GIT_SHALLOW TRUE
+)
+FetchContent_GetProperties(nlohmann_json)
+if(NOT nlohmann_json_POPULATED)
+    FetchContent_Populate(nlohmann_json)
+endif()
+if(NOT EXISTS "${nlohmann_json_SOURCE_DIR}/single_include/nlohmann/json.hpp")
+    message(FATAL_ERROR "nlohmann/json was fetched but json.hpp is missing")
+endif()
+
+add_library(nlohmann_json INTERFACE)
+target_include_directories(nlohmann_json SYSTEM INTERFACE
+    "${nlohmann_json_SOURCE_DIR}/single_include")
+
 set(LOG_LEVEL "DEBUG" CACHE STRING "Logging level: ERROR, INFO, or DEBUG")
 set_property(CACHE LOG_LEVEL PROPERTY STRINGS ERROR INFO DEBUG)
 string(TOUPPER "${LOG_LEVEL}" LOG_LEVEL_UPPER)
@@ -52,7 +74,11 @@ include_directories(./lib/lvgl)
 # generate an executable file
 add_executable(epd
 main.c
+lib/json_sample.cpp
 )
+target_include_directories(epd PRIVATE lib)
+set_source_files_properties(lib/json_sample.cpp PROPERTIES
+    COMPILE_DEFINITIONS JSON_NOEXCEPTION)
 
 # enable usb output, disable uart output
 # PhotoPainter_RP2350
@@ -62,4 +88,20 @@ pico_enable_stdio_uart(epd 1)
 # create map/bin/hex/uf2 file etc.
 pico_add_extra_outputs(epd)
 
-target_link_libraries(epd LVGL pico_low_power examples ePaper GUI led Fonts Config RTC FatFs_SPI picow_ntp_client_poll haw_mpu6050)
+target_link_libraries(
+    epd 
+    LVGL 
+    pico_low_power 
+    examples 
+    ePaper 
+    GUI 
+    led 
+    Fonts 
+    Config 
+    RTC 
+    FatFs_SPI 
+    picow_ap_scan
+    picow_ntp_client_poll 
+    haw_mpu6050 
+    nlohmann_json
+)

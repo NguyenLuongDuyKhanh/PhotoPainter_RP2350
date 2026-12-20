@@ -5,6 +5,8 @@
 #include "waveshare_PCF85063.h" // RTC
 #include "DEV_Config.h"
 #include "haw/MPU6050.h"
+#include "json_sample.h"
+#include "ap_scan/wifi_ap_scan.h"
 
 #include <time.h>
 #include "log.h"
@@ -108,8 +110,12 @@ void timer_set() {
     hard_assert(false); // should never get here!
 }
 
-void ntp_get_time(void) {
-    run_ntp_test();
+void ntp_get_time(const char *ssid, const char *password) {
+    if (ssid && password) {
+        run_ntp_test_with_credentials(ssid, password);
+    } else {
+        run_ntp_test();
+    }
 }
 
 int main(void)
@@ -125,6 +131,11 @@ int main(void)
     if(DEV_Module_Init() != 0) {  // DEV init
         return -1;
     }
+    char selected_ssid[33];
+    char selected_password[65];
+    bool selected_wifi =
+        wifi_ap_scan_wait_for_client(selected_ssid, sizeof(selected_ssid),
+                                     selected_password, sizeof(selected_password));
 
     LOG_DEBUG("Successfully test log main() start");
 
@@ -209,10 +220,14 @@ if (!mpu6050_begin(&mpu6050)) {
                activities->isNegActivityOnZ);
         // sleep_ms(2000);
     }
-    ntp_get_time();
+    ntp_get_time(selected_wifi ? selected_ssid : NULL,
+                 selected_wifi ? selected_password : NULL);
     if(!sdTest()) 
     {
         isCard = 1;
+        if (create_sample_json_file() != 0) {
+            LOG_ERROR("Failed to create sample JSON file on the SD card");
+        }
         if(Mode == 0)
         {
             sdScanDir();

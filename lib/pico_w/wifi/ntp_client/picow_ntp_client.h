@@ -7,5 +7,6 @@
 // This example uses a common include to avoid repetition
 #include "lwipopts_examples_common.h"
 void run_ntp_test(void);
+void run_ntp_test_with_credentials(const char *ssid, const char *password);
 
 #endif

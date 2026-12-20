@@ -1,6 +1,8 @@
 set(WIFI_SSID "${WIFI_SSID}" CACHE INTERNAL "WiFi SSID for examples")
 set(WIFI_PASSWORD "${WIFI_PASSWORD}" CACHE INTERNAL "WiFi password for examples")
 
+add_subdirectory(ap_scan)
+
 # add_subdirectory_exclude_platforms(blink)
 # add_subdirectory_exclude_platforms(wifi_scan)
 # add_subdirectory_exclude_platforms(access_point)

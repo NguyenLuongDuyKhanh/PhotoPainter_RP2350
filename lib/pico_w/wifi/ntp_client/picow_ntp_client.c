@@ -20,6 +20,8 @@ typedef struct NTP_T_ {
     struct udp_pcb *ntp_pcb;
     async_at_time_worker_t request_worker;
     async_at_time_worker_t resend_worker;
+    size_t server_index;
+    unsigned int attempts_for_server;
 } NTP_T;
 
 static bool __persistent_data(succeed_get_time) = false;
@@ -32,7 +34,7 @@ const char *NTP_servers_list[] = {
     "pool.ntp.org",
     "x.ns.gin.ntt.net"
 };
-#define NTP_SERVER_NUM  7
+#define NTP_SERVER_NUM (sizeof(NTP_servers_list) / sizeof(NTP_servers_list[0]))
 /*
     "pool.ntp.org"
     time.cloudflare.com
@@ -47,20 +49,29 @@ const char *NTP_servers_list[] = {
 #define NTP_DELTA 2208988800 // seconds between 1 Jan 1900 and 1 Jan 1970
 #define NTP_TEST_TIME_MS (5 * 1000)
 #define NTP_RESEND_TIME_MS (10 * 1000)
+#define NTP_ATTEMPTS_PER_SERVER 3
 
 // Called with results of operation
 static void ntp_result(NTP_T* state, int status, time_t *result) {
     if (status == 0 && result) {
         struct tm *utc = gmtime(result);
-        LOG_INFO("time.google.com No more request");
+        async_context_remove_at_time_worker(cyw43_arch_async_context(), &state->resend_worker);
+        LOG_INFO("%s No more request", NTP_servers_list[state->server_index]);
         LOG_INFO("got ntp response: %02d/%02d/%04d %02d:%02d:%02d", utc->tm_mday, utc->tm_mon + 1, utc->tm_year + 1900,
                  utc->tm_hour, utc->tm_min, utc->tm_sec);
         succeed_get_time = true;
     } else {
-        LOG_ERROR("ntp request failed");
         async_context_remove_at_time_worker(cyw43_arch_async_context(), &state->resend_worker);
+        if (state->attempts_for_server >= NTP_ATTEMPTS_PER_SERVER) {
+            state->server_index++;
+            state->attempts_for_server = 0;
+        }
+        if (state->server_index >= NTP_SERVER_NUM) {
+            LOG_ERROR("failed to get time from all NTP servers");
+            return;
+        }
         hard_assert(async_context_add_at_time_worker_in_ms(cyw43_arch_async_context(),  &state->request_worker, NTP_TEST_TIME_MS)); // repeat the request in future
-        LOG_INFO("Next request in %ds", NTP_TEST_TIME_MS / 1000);
+        LOG_INFO("Next NTP request to %s in %ds", NTP_servers_list[state->server_index], NTP_TEST_TIME_MS / 1000);
     }
 }
 
@@ -120,8 +131,10 @@ static void request_worker_fn(__unused async_context_t *context, async_at_time_w
     NTP_T* state = (NTP_T*)worker->user_data;
     hard_assert(async_context_add_at_time_worker_in_ms(cyw43_arch_async_context(), &state->resend_worker, NTP_RESEND_TIME_MS)); // in case UDP request is lost
 
-    LOG_INFO("NTP_servers_list[i]: %s", NTP_servers_list[0]);
-    int err = dns_gethostbyname(NTP_servers_list[0], &state->ntp_server_address, ntp_dns_found, state);
+    state->attempts_for_server++;
+    LOG_INFO("Requesting time from %s (attempt %u of %u)", NTP_servers_list[state->server_index],
+             state->attempts_for_server, NTP_ATTEMPTS_PER_SERVER);
+    int err = dns_gethostbyname(NTP_servers_list[state->server_index], &state->ntp_server_address, ntp_dns_found, state);
     if (err == ERR_OK) {
         ntp_request(state); // Cached DNS result, make NTP request
         
@@ -159,9 +172,14 @@ static NTP_T* ntp_init(void) {
     return state;
 }
 
-// Runs ntp test forever
-void run_ntp_test(void) {
+// Runs ntp test using the supplied network credentials
+void run_ntp_test_with_credentials(const char *ssid, const char *password) {
     LOG_INFO("Successfully include ntp test");
+
+    if (!ssid || !password) {
+        LOG_ERROR("Wi-Fi credentials are missing");
+        return;
+    }
 
     // Init wifi
     if (cyw43_arch_init()) {
@@ -171,7 +189,7 @@ void run_ntp_test(void) {
 
     cyw43_arch_enable_sta_mode();
 
-    if (cyw43_arch_wifi_connect_timeout_ms(WIFI_SSID, WIFI_PASSWORD, CYW43_AUTH_WPA2_AES_PSK, 30000)) {
+    if (cyw43_arch_wifi_connect_timeout_ms(ssid, password, CYW43_AUTH_WPA2_AES_PSK, 30000)) {
         LOG_ERROR("failed to connect");
         return;
     }
@@ -203,4 +221,8 @@ void run_ntp_test(void) {
     // Deinitialize   
     cyw43_arch_disable_sta_mode();
     cyw43_arch_deinit();
+}
+
+void run_ntp_test(void) {
+    run_ntp_test_with_credentials(WIFI_SSID, WIFI_PASSWORD);
 }

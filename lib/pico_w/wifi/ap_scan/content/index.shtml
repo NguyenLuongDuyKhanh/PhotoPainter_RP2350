@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="refresh" content="10">
+    <title>PhotoPainter Wi-Fi scan</title>
+    <style>
+        :root {
+            color-scheme: light;
+            --page: #f2f4f6;
+            --surface: #fff;
+            --text: #202a35;
+            --muted: #727d88;
+            --line: #e4e8eb;
+            --green: #6d9b87;
+            --green-dark: #315d4a;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background: var(--page);
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            font-size: 15px;
+            line-height: 1.5;
+        }
+        .page { width: min(100% - 32px, 820px); margin: 0 auto; padding: 30px 0 24px; }
+        .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+        .brand-mark {
+            display: grid;
+            width: 40px;
+            height: 40px;
+            place-items: center;
+            border-radius: 12px;
+            background: #202a35;
+            color: #fff;
+        }
+        .brand-mark svg { width: 22px; height: 22px; }
+        .brand-name { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.3px; }
+        .brand-caption { margin: 1px 0 0; color: var(--muted); font-size: 13px; }
+        .nav {
+            display: inline-flex;
+            padding: 5px;
+            border: 1px solid var(--line);
+            border-radius: 9px;
+            background: var(--surface);
+            box-shadow: 0 1px 3px #202a350c;
+        }
+        .nav-item { padding: 8px 15px; border-radius: 6px; color: var(--muted); font-weight: 600; }
+        .nav-item.active { background: var(--green); color: #fff; }
+        .card {
+            margin-top: 22px;
+            padding: 24px;
+            border: 1px solid var(--line);
+            border-radius: 9px;
+            background: var(--surface);
+            box-shadow: 0 1px 3px #202a350c;
+        }
+        .card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+        h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.2px; }
+        .description { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+        .live {
+            display: inline-flex;
+            flex: 0 0 auto;
+            align-items: center;
+            gap: 7px;
+            padding: 5px 10px;
+            border-radius: 20px;
+            background: #eaf4ef;
+            color: var(--green-dark);
+            font-size: 12px;
+            font-weight: 650;
+        }
+        .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #4b9b70; }
+        .refresh-note { margin: 20px 0 8px; color: var(--muted); font-size: 12px; }
+        .network-list { margin: 0; padding: 0; list-style: none; }
+        .network {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 18px;
+            padding: 15px 0;
+            border-top: 1px solid var(--line);
+        }
+        .network-heading { display: flex; min-width: 0; align-items: center; gap: 9px; }
+        .ssid { overflow-wrap: anywhere; font-size: 15px; font-weight: 650; }
+        .connect-form { flex: 0 0 auto; margin: 0 0 0 auto; }
+        .connect-form button {
+            padding: 6px 12px;
+            border: 0;
+            border-radius: 6px;
+            background: var(--green);
+            color: #fff;
+            font: inherit;
+            font-size: 12px;
+            font-weight: 650;
+            cursor: pointer;
+        }
+        .connect-form button:hover { background: var(--green-dark); }
+        .connect-form button:focus-visible { outline: 2px solid var(--green-dark); outline-offset: 2px; }
+        .saved {
+            flex: 0 0 auto;
+            padding: 3px 9px;
+            border-radius: 20px;
+            background: #eaf4ef;
+            color: var(--green-dark);
+            font-size: 11px;
+            font-weight: 650;
+        }
+        .connection-status {
+            margin: 12px 0 4px;
+            padding: 10px 12px;
+            border-radius: 6px;
+            background: #f2f4f6;
+            color: var(--muted);
+            font-size: 13px;
+        }
+        .network-details { display: flex; flex: 0 0 auto; align-items: center; gap: 13px; color: var(--muted); font-size: 13px; }
+        .signal { min-width: 54px; color: var(--text); font-weight: 650; text-align: right; }
+        .security { color: var(--muted); }
+        code { color: #858e97; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+        .empty, .note { padding: 18px 0; border-top: 1px solid var(--line); color: var(--muted); }
+        .footer { padding-top: 24px; color: var(--muted); font-size: 12px; text-align: center; }
+        @media (max-width: 620px) {
+            .page { width: min(100% - 24px, 820px); padding-top: 20px; }
+            .card { padding: 18px 16px; }
+            .card-header { align-items: center; }
+            h1 { font-size: 18px; }
+            .network { align-items: flex-start; flex-direction: column; gap: 8px; }
+            .network-heading { flex-wrap: wrap; }
+            .connect-form { margin-left: 0; }
+            .network-details { flex-wrap: wrap; gap: 7px 12px; }
+            .signal { text-align: left; }
+            code { overflow-wrap: anywhere; }
+        }
+    </style>
+</head>
+<body>
+    <main class="page">
+        <header class="brand">
+            <div class="brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 9a14 14 0 0 1 18 0"></path>
+                    <path d="M6.5 12.5a8.5 8.5 0 0 1 11 0"></path>
+                    <path d="M10 16a3.2 3.2 0 0 1 4 0"></path>
+                    <circle cx="12" cy="19" r="1"></circle>
+                </svg>
+            </div>
+            <div>
+                <p class="brand-name">PhotoPainter</p>
+                <p class="brand-caption">Local device dashboard</p>
+            </div>
+        </header>
+        <nav class="nav" aria-label="Current page">
+            <span class="nav-item active">Wi-Fi scan</span>
+        </nav>
+        <section class="card">
+            <div class="card-header">
+                <div>
+                    <h1>Nearby Wi-Fi networks</h1>
+                    <p class="description">Access points detected near your device.</p>
+                </div>
+                <span class="live"><span class="live-dot"></span>Live</span>
+            </div>
+            <p class="refresh-note">Results refresh automatically every 10 seconds</p>
+            <p class="connection-status" role="status"><!--#connection--></p>
+            <ul class="network-list">
+                <!--#networks-->
+            </ul>
+        </section>
+        <footer class="footer">PhotoPainter &middot; Local Wi-Fi setup</footer>
+    </main>
+</body>
+</html>

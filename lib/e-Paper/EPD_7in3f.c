@@ -29,7 +29,12 @@
 #
 ******************************************************************************/
 #include "EPD_7in3f.h"
+#include "hardware/dma.h"
 #include "log.h"
+
+#define EPD_BUSY_TIMEOUT_MS 50000
+
+static int epd_tx_dma_channel = -1;
 
 /******************************************************************************
 function :	Software reset
@@ -77,13 +82,13 @@ parameter:
 ******************************************************************************/
 static void EPD_7IN3F_ReadBusyH(void)
 {
-    int cnt = 0;
+    uint32_t elapsed_ms = 0;
     LOG_DEBUG("e-Paper busy H");
     while(!DEV_Digital_Read(EPD_BUSY_PIN)) {      //LOW: idle, HIGH: busy
         DEV_Delay_ms(10);
-        cnt++;
-        if(cnt > 5000) {
-            LOG_ERROR("e-Paper busy H force release");
+        elapsed_ms += 10;
+        if(elapsed_ms >= EPD_BUSY_TIMEOUT_MS) {
+            LOG_ERROR("Timed out waiting for e-Paper busy H; continuing");
             return;
         }
     }
@@ -91,9 +96,15 @@ static void EPD_7IN3F_ReadBusyH(void)
 }
 static void EPD_7IN3F_ReadBusyL(void)
 {
+    uint32_t elapsed_ms = 0;
     LOG_DEBUG("e-Paper busy L");
     while(DEV_Digital_Read(EPD_BUSY_PIN)) {      //LOW: idle, HIGH: busy
         DEV_Delay_ms(5);
+        elapsed_ms += 5;
+        if(elapsed_ms >= EPD_BUSY_TIMEOUT_MS) {
+            LOG_ERROR("Timed out waiting for e-Paper busy L; continuing");
+            return;
+        }
     }
     LOG_DEBUG("e-Paper busy L release");
 }
@@ -272,11 +283,30 @@ void EPD_7IN3F_Display(UBYTE *Image)
     Height = EPD_7IN3F_HEIGHT;
 
     EPD_7IN3F_SendCommand(0x10);
-    for (UWORD j = 0; j < Height; j++) {
-        for (UWORD i = 0; i < Width; i++) {
-            EPD_7IN3F_SendData(Image[i + j * Width]);
-        }
-    }
+    if (epd_tx_dma_channel < 0)
+        epd_tx_dma_channel = dma_claim_unused_channel(true);
+
+    dma_channel_config config = dma_channel_get_default_config((uint)epd_tx_dma_channel);
+    channel_config_set_transfer_data_size(&config, DMA_SIZE_8);
+    channel_config_set_read_increment(&config, true);
+    channel_config_set_write_increment(&config, false);
+    channel_config_set_dreq(&config, DREQ_SPI1_TX);
+
+    DEV_Digital_Write(EPD_DC_PIN, 1);
+    DEV_Digital_Write(EPD_CS_PIN, 0);
+    dma_channel_configure(
+        (uint)epd_tx_dma_channel,
+        &config,
+        &spi_get_hw(EPD_SPI_PORT)->dr,
+        Image,
+        (uint32_t)Width * Height,
+        true
+    );
+    dma_channel_wait_for_finish_blocking((uint)epd_tx_dma_channel);
+    while (spi_is_busy(EPD_SPI_PORT))
+        tight_loop_contents();
+    DEV_Digital_Write(EPD_CS_PIN, 1);
+
     EPD_7IN3F_TurnOnDisplay();
 }
 
