@@ -7,4 +7,4 @@ include_directories(../Logger)
 
 # Generate the link library
 add_library(GUI ${DIR_GUI_SRCS})
-target_link_libraries(GUI PUBLIC Config)
+target_link_libraries(GUI PUBLIC Config LVGL)

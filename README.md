@@ -108,4 +108,11 @@ Open the terminal and navigate to the corresponding folder:
   Convert the images:
   >./converterTo7color_all.sh
 
+## SD-card logs
+
+When an SD card is available, the application writes a copy of each log line
+to the `logs` folder. Log files are named with the date and the first log
+line's time (`YYYY-MM-DD_HH-MM.log`) and rotate at 8 KiB or when the date
+changes. A numeric suffix distinguishes files created in the same minute.
+
 ---

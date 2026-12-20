@@ -40,7 +40,7 @@ target_include_directories(nlohmann_json SYSTEM INTERFACE
 
 file(GLOB_RECURSE LVGL_SOURCES "${lvgl_SOURCE_DIR}/src/*.c")
 add_library(LVGL ${LVGL_SOURCES})
-target_compile_definitions(LVGL PUBLIC LV_CONF_SKIP)
+target_compile_definitions(LVGL PUBLIC LV_CONF_SKIP LV_FONT_MONTSERRAT_48=1)
 target_include_directories(LVGL PUBLIC
     "${lvgl_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/examples/inc"
@@ -68,6 +68,9 @@ pico_sdk_init()
 add_subdirectory(lib/Config)
 add_subdirectory(lib/e-Paper)
 add_subdirectory(lib/RTC)
+add_library(Logger lib/Logger/log.c)
+target_include_directories(Logger PUBLIC lib/Logger PRIVATE lib/RTC)
+target_link_libraries(Logger PUBLIC FatFs_SPI RTC)
 add_subdirectory(lib/Fonts)
 add_subdirectory(lib/GUI)
 add_subdirectory(lib/led)
@@ -119,6 +122,7 @@ target_link_libraries(
     Fonts 
     Config 
     RTC 
+    Logger
     FatFs_SPI 
     picow_ap_scan
     picow_ntp_client_poll 

@@ -24,7 +24,9 @@ typedef struct NTP_T_ {
     unsigned int attempts_for_server;
 } NTP_T;
 
-static bool __persistent_data(succeed_get_time) = false;
+static volatile bool __persistent_data(ntp_request_finished) = false;
+static volatile bool __persistent_data(ntp_succeeded) = false;
+static volatile time_t __persistent_data(ntp_synced_epoch) = 0;
 const char *NTP_servers_list[] = {
     "time.google.com",
     "time.cloudflare.com",
@@ -59,7 +61,9 @@ static void ntp_result(NTP_T* state, int status, time_t *result) {
         LOG_INFO("%s No more request", NTP_servers_list[state->server_index]);
         LOG_INFO("got ntp response: %02d/%02d/%04d %02d:%02d:%02d", utc->tm_mday, utc->tm_mon + 1, utc->tm_year + 1900,
                  utc->tm_hour, utc->tm_min, utc->tm_sec);
-        succeed_get_time = true;
+        ntp_synced_epoch = *result;
+        ntp_succeeded = true;
+        ntp_request_finished = true;
     } else {
         async_context_remove_at_time_worker(cyw43_arch_async_context(), &state->resend_worker);
         if (state->attempts_for_server >= NTP_ATTEMPTS_PER_SERVER) {
@@ -68,6 +72,7 @@ static void ntp_result(NTP_T* state, int status, time_t *result) {
         }
         if (state->server_index >= NTP_SERVER_NUM) {
             LOG_ERROR("failed to get time from all NTP servers");
+            ntp_request_finished = true;
             return;
         }
         hard_assert(async_context_add_at_time_worker_in_ms(cyw43_arch_async_context(),  &state->request_worker, NTP_TEST_TIME_MS)); // repeat the request in future
@@ -173,33 +178,42 @@ static NTP_T* ntp_init(void) {
 }
 
 // Runs ntp test using the supplied network credentials
-void run_ntp_test_with_credentials(const char *ssid, const char *password) {
+bool run_ntp_test_with_credentials(const char *ssid, const char *password, time_t *result) {
     LOG_INFO("Successfully include ntp test");
 
     if (!ssid || !password) {
         LOG_ERROR("Wi-Fi credentials are missing");
-        return;
+        return false;
     }
+
+    ntp_request_finished = false;
+    ntp_succeeded = false;
+    ntp_synced_epoch = 0;
 
     // Init wifi
     if (cyw43_arch_init()) {
         LOG_ERROR("failed to initialise");
-        return;
+        return false;
     }
 
     cyw43_arch_enable_sta_mode();
 
     if (cyw43_arch_wifi_connect_timeout_ms(ssid, password, CYW43_AUTH_WPA2_AES_PSK, 30000)) {
         LOG_ERROR("failed to connect");
-        return;
+        cyw43_arch_disable_sta_mode();
+        cyw43_arch_deinit();
+        return false;
     }
 
     NTP_T *state = ntp_init();
-    if (!state)
-        return;
+    if (!state) {
+        cyw43_arch_disable_sta_mode();
+        cyw43_arch_deinit();
+        return false;
+    }
 
     hard_assert(async_context_add_at_time_worker_in_ms(cyw43_arch_async_context(),  &state->request_worker, 0)); // make the first request
-    while(succeed_get_time==false) {
+    while (!ntp_request_finished) {
     
 #if PICO_CYW43_ARCH_POLL
         // if you are using pico_cyw43_arch_poll, then you must poll periodically from your
@@ -215,14 +229,25 @@ void run_ntp_test_with_credentials(const char *ssid, const char *password) {
         sleep_ms(1000);
 #endif
     }
-    LOG_INFO("Get time succeeded, exiting run_ntp_test...");
+    cyw43_arch_lwip_begin();
+    udp_remove(state->ntp_pcb);
+    cyw43_arch_lwip_end();
     free(state);
 
     // Deinitialize   
     cyw43_arch_disable_sta_mode();
     cyw43_arch_deinit();
+
+    if (!ntp_succeeded) {
+        return false;
+    }
+    if (result) {
+        *result = ntp_synced_epoch;
+    }
+    LOG_INFO("Get time succeeded, exiting run_ntp_test...");
+    return true;
 }
 
-void run_ntp_test(void) {
-    run_ntp_test_with_credentials(WIFI_SSID, WIFI_PASSWORD);
+bool run_ntp_test(time_t *result) {
+    return run_ntp_test_with_credentials(WIFI_SSID, WIFI_PASSWORD, result);
 }

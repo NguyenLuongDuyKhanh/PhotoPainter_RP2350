@@ -3,33 +3,21 @@
 #include "picow_ntp_client.h"
 #include "led.h"
 #include "waveshare_PCF85063.h" // RTC
+#include "aon_rtc_time.h"
 #include "DEV_Config.h"
-#include "haw/MPU6050.h"
+#include "haw/mpu6050_app.h"
 #include "json_sample.h"
 #include "ap_scan/wifi_ap_scan.h"
+#include "lvgl_clock.h"
 
 #include <time.h>
 #include "log.h"
-#include "pico/low_power.h"
-#include "pico/aon_timer.h"
 extern const char *fileList;
 extern char pathName[];
 
 #define enChargingRtc 0
 
-// How long to wait
-#ifndef AWAKE_TIME_MS
-#define AWAKE_TIME_MS 10000
-#endif
-#ifndef SLEEP_TIME_MS
-#define SLEEP_TIME_MS 10000
-#endif
-
-#define SLEEP_TIME_1MINUTE_MS 60*1000
-#define SLEEP_TIME_15MINUTE_MS 15*60*1000
-
-static uint32_t __persistent_data(run_count);
-static bool __persistent_data(aon_timer_started);
+#define NTP_CLOCK_HOLD_MS 60*1000
 
 /*
 Mode 0: Automatically get pic folder names and sort them
@@ -79,42 +67,11 @@ void run_display(Time_data Time, Time_data alarmTime, char hasCard)
     rtcRunAlarm(Time, alarmTime);  // RTC run alarm
 }
 
-void timer_set() {
-    // Must start the aon timer if needed
-    LOG_INFO("Current time: %llu", aon_timer_get_absolute_time());
-    if (!aon_timer_started) {
-        low_power_start_aon_timer_at_time_ms(1776858754000);
-        aon_timer_started = true;
-    }
-#if AWAKE_TIME_MS < 10000
-    // pause for at least 10s to allow the debugger to attach on power up to allow the device to be re-programmed
-    LOG_INFO("Waiting a bit to allow debugger to attach");
-    sleep_ms(10000 - AWAKE_TIME_MS);
-#endif
-    //hard_assert(status_led_init());
-    //status_led_set_state(true);
-
-    // Scratch register survives power down
-    LOG_INFO("Wake up, test run: %u", run_count++);
-
-    // Stay awake for a few seconds
-    LOG_INFO("Awake for %dms", AWAKE_TIME_MS);
-    sleep_ms(AWAKE_TIME_MS);
-
-    // power off
-    LOG_INFO("Low power for %dms", SLEEP_TIME_1MINUTE_MS);
-    //status_led_set_state(false);
-    int rc = low_power_pstate_for_ms(SLEEP_TIME_1MINUTE_MS, NULL, NULL);
-    //status_led_set_state(true);
-    LOG_ERROR("low_power_pstate_for_ms returned error %d", rc);
-    hard_assert(false); // should never get here!
-}
-
-void ntp_get_time(const char *ssid, const char *password) {
+bool ntp_get_time(const char *ssid, const char *password, time_t *result) {
     if (ssid && password) {
-        run_ntp_test_with_credentials(ssid, password);
+        return run_ntp_test_with_credentials(ssid, password, result);
     } else {
-        run_ntp_test();
+        return run_ntp_test(result);
     }
 }
 
@@ -125,12 +82,18 @@ int main(void)
     // alarmTime.seconds += 10;
     alarmTime.minutes += 3;
     // alarmTime.hours +=1;
-    char isCard = 0;
+
   
-    LOG_INFO("Init...");
     if(DEV_Module_Init() != 0) {  // DEV init
         return -1;
     }
+    PCF85063_init();    // RTC init
+    char isCard = !sdTest();
+    if (log_start() != 0) {
+        LOG_ERROR("SD card logging is unavailable");
+    }
+    LOG_INFO("Init...");
+
     char selected_ssid[33];
     char selected_password[65];
     bool selected_wifi =
@@ -141,7 +104,6 @@ int main(void)
 
     //watchdog_enable(8*1000, 1);    // 8s
     DEV_Delay_ms(1000);
-    PCF85063_init();    // RTC init
     rtcRunAlarm(Time, alarmTime);  // RTC run alarm
     gpio_set_irq_enabled_with_callback(CHARGE_STATE, GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL, true, chargeState_callback);
     /*
@@ -157,74 +119,18 @@ int main(void)
         ledPowerOn();
     }
     */
-    mpu6050_t mpu6050 = mpu6050_init(RTC_I2C_PORT, MPU6050_ADDRESS_A0_GND);
-if (!mpu6050_begin(&mpu6050)) {
-    LOG_ERROR("MPU6050 not found");
-    // Handle the initialization failure.
-}else{
-    // Set scale of gyroscope
-        mpu6050_set_scale(&mpu6050, MPU6050_SCALE_2000DPS);
-        // Set range of accelerometer
-        mpu6050_set_range(&mpu6050, MPU6050_RANGE_16G);
-
-        // Enable temperature, gyroscope and accelerometer readings
-        mpu6050_set_temperature_measuring(&mpu6050, true);
-        mpu6050_set_gyroscope_measuring(&mpu6050, true);
-        mpu6050_set_accelerometer_measuring(&mpu6050, true);
-
-        // Enable free fall, motion and zero motion interrupt flags
-        mpu6050_set_int_free_fall(&mpu6050, false);
-        mpu6050_set_int_motion(&mpu6050, false);
-        mpu6050_set_int_zero_motion(&mpu6050, false);
-
-        // Set motion detection threshold and duration
-        mpu6050_set_motion_detection_threshold(&mpu6050, 2);
-        mpu6050_set_motion_detection_duration(&mpu6050, 5);
-
-        // Set zero motion detection threshold and duration
-        mpu6050_set_zero_motion_detection_threshold(&mpu6050, 4);
-        mpu6050_set_zero_motion_detection_duration(&mpu6050, 2);
-
-        // Fetch all data from the sensor | I2C is only used here
-        mpu6050_event(&mpu6050);
-
-        // Pointers to float vectors with all the results
-        mpu6050_vectorf_t *accel = mpu6050_get_accelerometer(&mpu6050);
-        mpu6050_vectorf_t *gyro = mpu6050_get_gyroscope(&mpu6050);
-
-        // Activity struct holding all interrupt flags
-        mpu6050_activity_t *activities = mpu6050_read_activities(&mpu6050);
-
-        // Rough temperatures as float -- Keep in mind, this is not a temperature sensor!!!
-        float tempC = mpu6050_get_temperature_c(&mpu6050);
-        float tempF = mpu6050_get_temperature_f(&mpu6050);
-
-        // Print all the measurements
-        LOG_DEBUG("Accelerometer: %f, %f, %f - Gyroscope: %f, %f, %f - Temperature: %f°C - Temperature: %f°F", accel->x, accel->y, accel->z, gyro->x, gyro->y, gyro->z, tempC, tempF);
-
-        // Print all motion interrupt flags
-        LOG_DEBUG("Overflow: %d - Freefall: %d - Inactivity: %d, Activity: %d, DataReady: %d",
-               activities->isOverflow,
-               activities->isFreefall,
-               activities->isInactivity,
-               activities->isActivity,
-               activities->isDataReady);
-
-        // Print all motion detect interrupt flags
-        LOG_DEBUG("PosX: %d - NegX: %d -- PosY: %d - NegY: %d -- PosZ: %d - NegZ: %d",
-               activities->isPosActivityOnX,
-               activities->isNegActivityOnX,
-               activities->isPosActivityOnY,
-               activities->isNegActivityOnY,
-               activities->isPosActivityOnZ,
-               activities->isNegActivityOnZ);
-        // sleep_ms(2000);
+    mpu6050_run_startup_diagnostics(RTC_I2C_PORT);
+    time_t ntp_epoch;
+    if (ntp_get_time(selected_wifi ? selected_ssid : NULL,
+                     selected_wifi ? selected_password : NULL, &ntp_epoch)) {
+        rtc_set_system_time_from_ntp(ntp_epoch);
+        if (display_ntp_clock(ntp_epoch)) {
+            LOG_INFO("Holding NTP clock on e-paper for %u ms", NTP_CLOCK_HOLD_MS);
+            sleep_ms(NTP_CLOCK_HOLD_MS);
+        }
     }
-    ntp_get_time(selected_wifi ? selected_ssid : NULL,
-                 selected_wifi ? selected_password : NULL);
-    if(!sdTest()) 
+    if(isCard)
     {
-        isCard = 1;
         if (create_sample_json_file() != 0) {
             LOG_ERROR("Failed to create sample JSON file on the SD card");
         }
@@ -243,16 +149,11 @@ if (!mpu6050_begin(&mpu6050)) {
         }
         
     }
-    else 
-    {
-        isCard = 0;
-    }
-
     run_display(Time, alarmTime, isCard);
     
     watchdog_disable();
     LOG_INFO("watch dog disabled and power off ...");
-    timer_set();
+    rtc_timer_set();
     powerOff(); // BAT off
 
     return 0;

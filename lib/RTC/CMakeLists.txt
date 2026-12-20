@@ -7,4 +7,4 @@ include_directories(../Logger)
 
 # Generate the link library
 add_library(RTC ${DIR_RTC_SRCS})
-target_link_libraries(RTC PUBLIC Config)
+target_link_libraries(RTC PUBLIC Config PRIVATE pico_low_power)

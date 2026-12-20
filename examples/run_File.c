@@ -42,6 +42,8 @@ static FATFS *sd_get_fs_by_name(const char *name) {
         none
 */
 void run_mount() {
+    if (log_is_active()) return;
+
     const char *arg1 = strtok(NULL, " ");
     if (!arg1) arg1 = sd_get_by_num(0)->pcName;
     FATFS *p_fs = sd_get_fs_by_name(arg1);
@@ -66,6 +68,8 @@ void run_mount() {
         none
 */
 void run_unmount() {
+    if (log_is_active()) return;
+
     const char *arg1 = strtok(NULL, " ");
     if (!arg1) arg1 = sd_get_by_num(0)->pcName;
     FATFS *p_fs = sd_get_fs_by_name(arg1);

@@ -19,8 +19,19 @@ struct saved_wifi_credential_t {
 static std::vector<saved_wifi_credential_t> saved_wifi_credentials;
 static bool saved_wifi_loaded;
 
+static FRESULT mount_card(sd_card_t *card)
+{
+    if (log_is_active()) {
+        return FR_OK;
+    }
+    return f_mount(&card->fatfs, card->pcName, 1);
+}
+
 static int unmount_card(sd_card_t *card, int status)
 {
+    if (log_is_active()) {
+        return status;
+    }
     FRESULT result = f_unmount(card->pcName);
     if (result != FR_OK) {
         LOG_ERROR("f_unmount error: %s (%d)", FRESULT_str(result), result);
@@ -80,7 +91,7 @@ int ensure_saved_wifi_file(void)
         return -1;
     }
 
-    FRESULT result = f_mount(&card->fatfs, card->pcName, 1);
+    FRESULT result = mount_card(card);
     if (result != FR_OK) {
         LOG_ERROR("f_mount error: %s (%d)", FRESULT_str(result), result);
         return -1;
@@ -227,7 +238,7 @@ int create_sample_json_file(void)
         return -1;
     }
 
-    FRESULT result = f_mount(&card->fatfs, card->pcName, 1);
+    FRESULT result = mount_card(card);
     if (result != FR_OK) {
         LOG_ERROR("f_mount error: %s (%d)", FRESULT_str(result), result);
         return -1;
@@ -271,10 +282,12 @@ int create_sample_json_file(void)
         }
     }
 
-    result = f_unmount(card->pcName);
-    if (result != FR_OK) {
-        LOG_ERROR("f_unmount error: %s (%d)", FRESULT_str(result), result);
-        success = false;
+    if (!log_is_active()) {
+        result = f_unmount(card->pcName);
+        if (result != FR_OK) {
+            LOG_ERROR("f_unmount error: %s (%d)", FRESULT_str(result), result);
+            success = false;
+        }
     }
 
     if (success) {
