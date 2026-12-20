@@ -17,10 +17,24 @@ cmake --build build
 Replace `INFO` with `ERROR` or `DEBUG` as needed. If `LOG_LEVEL` is omitted,
 it defaults to `DEBUG`.
 
+## Fresh build
+
+To remove the CMake cache, fetched dependencies, and all other generated build
+files, run these commands from the `PhotoPainter_RP2350` directory:
+
+```sh
+rm -rf build
+cmake -S . -B build -DLOG_LEVEL=INFO
+cmake --build build
+```
+
+The configure step will download nlohmann/json and LVGL again. If you use a
+different build directory, remove that directory instead of `build`.
+
 On the first CMake configure for a build directory, CMake fetches
-nlohmann/json v3.11.3 into `build/_deps`; it does not add the library to `lib/`.
-The firmware writes a sample object to `sample.json` at the root of an
-available SD card during startup.
+nlohmann/json v3.11.3 and LVGL v8.1.0 into `build/_deps`; their source files do
+not need to be kept in `lib/`. The firmware writes a sample object to
+`sample.json` at the root of an available SD card during startup.
 
 The NTP client tries each configured server up to three times. Each request
 times out after 10 seconds, with a 5-second wait before the next attempt. If

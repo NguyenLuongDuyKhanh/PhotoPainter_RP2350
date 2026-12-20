@@ -20,9 +20,31 @@ if(NOT EXISTS "${nlohmann_json_SOURCE_DIR}/single_include/nlohmann/json.hpp")
     message(FATAL_ERROR "nlohmann/json was fetched but json.hpp is missing")
 endif()
 
+FetchContent_Declare(
+    lvgl
+    GIT_REPOSITORY https://github.com/lvgl/lvgl.git
+    GIT_TAG v8.1.0
+    GIT_SHALLOW TRUE
+)
+FetchContent_GetProperties(lvgl)
+if(NOT lvgl_POPULATED)
+    FetchContent_Populate(lvgl)
+endif()
+if(NOT EXISTS "${lvgl_SOURCE_DIR}/src/lvgl.h")
+    message(FATAL_ERROR "LVGL was fetched but src/lvgl.h is missing")
+endif()
+
 add_library(nlohmann_json INTERFACE)
 target_include_directories(nlohmann_json SYSTEM INTERFACE
     "${nlohmann_json_SOURCE_DIR}/single_include")
+
+file(GLOB_RECURSE LVGL_SOURCES "${lvgl_SOURCE_DIR}/src/*.c")
+add_library(LVGL ${LVGL_SOURCES})
+target_compile_definitions(LVGL PUBLIC LV_CONF_SKIP)
+target_include_directories(LVGL PUBLIC
+    "${lvgl_SOURCE_DIR}"
+    "${CMAKE_SOURCE_DIR}/examples/inc"
+)
 
 set(LOG_LEVEL "DEBUG" CACHE STRING "Logging level: ERROR, INFO, or DEBUG")
 set_property(CACHE LOG_LEVEL PROPERTY STRINGS ERROR INFO DEBUG)
@@ -53,7 +75,6 @@ add_subdirectory(examples)
 add_subdirectory(lib/FatFs_SPI build)
 add_subdirectory(lib/pico_w)
 #add_subdirectory(lib/pico_w/wifi/ntp_client)
-add_subdirectory(lib/lvgl)
 add_subdirectory(lib/mpu6050)
 
 # add a header directory
@@ -65,7 +86,6 @@ include_directories(./lib/RTC)
 include_directories(./lib/led)
 include_directories(./lib/pico_w/wifi)
 include_directories(./lib/pico_w/wifi/ntp_client)
-include_directories(./lib/lvgl)
 
 # add_library(haw_mpu6050 STATIC src/MPU6050.c)
 # target_include_directories(haw_mpu6050 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
