@@ -56,6 +56,11 @@ If NTP synchronization fails, it skips the clock and continues startup; the
 AON timer is still started later if needed so the relative low-power delay can
 run.
 
+The SD-card logger uses UTC from the most recent successful NTP response instead
+of reading the PCF85063. It stores that epoch in `cached.json` at the SD-card
+root. On startup, the logger uses the cached epoch until a fresh NTP response
+arrives, so logging remains timestamped if synchronization fails or is pending.
+
 At the end of normal processing, `rtc_timer_set()` in the RTC module prepares
 the next low-power cycle. `AWAKE_TIME_MS` defaults to 10,000 ms; values below
 that also wait the remaining time needed to leave at least 10 seconds for a
@@ -81,16 +86,20 @@ immediately can shorten these times.
 
 ## Temporary Wi-Fi scan access point
 
-On startup, the Pico W advertises the `picow_test` access point (password
-`password`) for 20 seconds. The serial log prints the connection details. If a
-device connects during that window, open `http://192.168.4.1/` in a browser to
-view nearby Wi-Fi networks; scans and the page update every 10 seconds. Saved
-networks have a **Connect** button. Selecting one attempts to connect with its
-stored password while keeping the setup page available; after a successful
+On startup, the e-paper setup screen shows QR codes for joining the `picow_test`
+access point (password `password`) and opening its setup page, along with
+manual connection details. After drawing the screen, the Pico W waits up to 20
+seconds for a device to connect. The serial log also prints the connection
+details. Once connected, open `http://192.168.4.1/` in a browser to see the
+device dashboard, including the access-point SSID and IP address. Use `/wifi`
+to view nearby networks; scans and the page update every 10 seconds. Use
+`/image_uploader` to upload an image to the SD card. Saved networks have a
+**Connect** button. Selecting one attempts to connect with its stored
+password while keeping the setup page available; after a successful
 connection, the access point and web server shut down and normal startup
 continues using those credentials for NTP. A failed attempt leaves the setup
 page running so another network can be selected. Captive-portal checks and
-other unknown URLs redirect to the scan page. If no device connects within 20
+other unknown URLs redirect to the home page. If no device connects within 20
 seconds, the access point shuts down and normal PhotoPainter startup continues.
 Scan records are grouped by BSSID, keeping the strongest RSSI measurement for
 each access point; different BSSIDs sharing an SSID remain separate entries.
@@ -99,6 +108,12 @@ Before serving the page, the firmware creates `save_wifi.json` at the SD-card
 root with an empty `saved_wifi` array if it is missing. Existing files are
 validated for that array and string `ssid`/`password` fields; invalid files are
 left unchanged and reported in the serial log. Validation is limited to 64 KiB.
+
+The image uploader accepts images up to 5 MiB. Files are streamed to the root
+of the SD card without buffering the complete upload in RAM. If a filename
+already exists, a numeric suffix is added rather than overwriting the existing
+image. The browser accepts common image files and filenames containing letters,
+numbers, periods, underscores, and hyphens.
 
 ## E-paper image transfer with DMA
 

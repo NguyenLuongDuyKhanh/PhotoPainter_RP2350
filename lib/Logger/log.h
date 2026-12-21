@@ -5,6 +5,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -13,6 +14,7 @@ extern "C" {
 void log_write(const char *format, ...);
 int log_start(void);
 int log_is_active(void);
+int log_set_ntp_time(time_t epoch);
 
 #ifdef __cplusplus
 }

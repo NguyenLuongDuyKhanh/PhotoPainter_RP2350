@@ -26,6 +26,11 @@ target_link_libraries(picow_ap_scan INTERFACE
 pico_add_library(ap_scan_content NOFLAG)
 pico_set_lwip_httpd_content(ap_scan_content INTERFACE
         ${CMAKE_CURRENT_LIST_DIR}/content/index.shtml
+        ${CMAKE_CURRENT_LIST_DIR}/content/wifi.shtml
+        ${CMAKE_CURRENT_LIST_DIR}/content/image_uploader.shtml
+        ${CMAKE_CURRENT_LIST_DIR}/content/upload.shtml
+        ${CMAKE_CURRENT_LIST_DIR}/content/assets/web.css
+        ${CMAKE_CURRENT_LIST_DIR}/content/assets/app.js
         ${CMAKE_CURRENT_LIST_DIR}/content/404.html
         ${CMAKE_CURRENT_LIST_DIR}/content/404.response
         )

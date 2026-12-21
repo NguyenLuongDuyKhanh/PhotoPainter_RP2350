@@ -15,6 +15,8 @@
 
 #include "dhcpserver.h"
 #include "dnsserver.h"
+#include "ff.h"
+#include "hw_config.h"
 #include "log.h"
 #include "json_sample.h"
 #include "wifi_ap_scan.h"
@@ -26,6 +28,9 @@
 #define MAX_SCAN_RESULTS 32
 #define SCAN_HTML_CAPACITY 12288
 #define AP_CLIENT_CAPACITY 16
+#define MAX_IMAGE_UPLOAD_SIZE (5u * 1024u * 1024u)
+#define MAX_UPLOAD_FILENAME_LENGTH 48
+#define UPLOAD_PATH_CAPACITY 80
 
 typedef enum {
     CONNECTION_STATUS_IDLE,
@@ -42,6 +47,19 @@ typedef struct {
     uint32_t auth_mode;
 } wifi_scan_entry_t;
 
+typedef struct {
+    void *connection;
+    FIL file;
+    sd_card_t *card;
+    uint32_t expected_size;
+    uint32_t received_size;
+    char path[UPLOAD_PATH_CAPACITY];
+    bool active;
+    bool file_open;
+    bool mounted_here;
+    bool failed;
+} image_upload_t;
+
 static char pending_results[SCAN_HTML_CAPACITY];
 static size_t pending_results_length;
 static char displayed_results[SCAN_HTML_CAPACITY];
@@ -54,15 +72,33 @@ static bool connect_requested;
 static size_t requested_credential_index;
 static volatile connection_status_t connection_status;
 static absolute_time_t next_scan_time;
+static image_upload_t image_upload;
+static char upload_result[128] = "Choose an image to upload.";
+static char ap_ssid[33] = AP_SSID;
+static char ap_ip[IP4ADDR_STRLEN_MAX] = "192.168.4.1";
 
-static const char *ssi_tags[] = {"networks", "connection"};
+static const char *ssi_tags[] = {
+    "networks", "connection", "upload_result", "ap_ssid", "ap_ip"};
 
 static const char *connect_cgi_handler(int index, int parameter_count,
                                        char *parameter_names[],
                                        char *parameter_values[]);
+static const char *wifi_page_cgi_handler(int index, int parameter_count,
+                                         char *parameter_names[],
+                                         char *parameter_values[]);
+static const char *image_uploader_cgi_handler(int index, int parameter_count,
+                                              char *parameter_names[],
+                                              char *parameter_values[]);
+static bool extract_upload_filename(const char *request, size_t request_length,
+                                   char *filename, size_t filename_capacity);
+static bool upload_image_filename_is_valid(const char *filename);
+static void set_upload_result(const char *message);
+static void finish_image_upload(void);
 
 static tCGI cgi_handlers[] = {
-    {"/connect.cgi", connect_cgi_handler}
+    {"/connect.cgi", connect_cgi_handler},
+    {"/wifi", wifi_page_cgi_handler},
+    {"/image_uploader", image_uploader_cgi_handler}
 };
 
 static void append_escaped_ssid(const uint8_t *ssid, uint8_t ssid_length);
@@ -250,6 +286,30 @@ static u16_t ssi_handler(int index, char *insert, int insert_length
         return (u16_t)written;
     }
 
+    if (index == 2) {
+        int written = snprintf(insert, (size_t)insert_length, "%s",
+                               upload_result);
+        if (written < 0) {
+            return 0;
+        }
+        if (written >= insert_length) {
+            return (u16_t)(insert_length - 1);
+        }
+        return (u16_t)written;
+    }
+
+    if (index == 3 || index == 4) {
+        const char *value = index == 3 ? ap_ssid : ap_ip;
+        int written = snprintf(insert, (size_t)insert_length, "%s", value);
+        if (written < 0) {
+            return 0;
+        }
+        if (written >= insert_length) {
+            return (u16_t)(insert_length - 1);
+        }
+        return (u16_t)written;
+    }
+
     if (index != 0) {
         return 0;
     }
@@ -326,6 +386,350 @@ static const char *connect_cgi_handler(int index, int parameter_count,
         connection_status = CONNECTION_STATUS_CONNECTING;
     }
     return "/index.shtml";
+}
+
+static const char *wifi_page_cgi_handler(int index, int parameter_count,
+                                         char *parameter_names[],
+                                         char *parameter_values[]) {
+    (void)index;
+    (void)parameter_count;
+    (void)parameter_names;
+    (void)parameter_values;
+    return "/wifi.shtml";
+}
+
+static const char *image_uploader_cgi_handler(int index, int parameter_count,
+                                              char *parameter_names[],
+                                              char *parameter_values[]) {
+    (void)index;
+    (void)parameter_count;
+    (void)parameter_names;
+    (void)parameter_values;
+    return "/image_uploader.shtml";
+}
+
+static bool header_name_matches(const char *header, size_t header_length,
+                                const char *name) {
+    size_t name_length = strlen(name);
+    if (header_length < name_length) {
+        return false;
+    }
+    for (size_t i = 0; i < name_length; ++i) {
+        char actual = header[i];
+        char expected = name[i];
+        if (actual >= 'A' && actual <= 'Z') {
+            actual = (char)(actual + ('a' - 'A'));
+        }
+        if (expected >= 'A' && expected <= 'Z') {
+            expected = (char)(expected + ('a' - 'A'));
+        }
+        if (actual != expected) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool upload_image_filename_is_valid(const char *filename) {
+    size_t length = strlen(filename);
+    if (length == 0 || length > MAX_UPLOAD_FILENAME_LENGTH ||
+        filename[0] == '.' || strcmp(filename, ".") == 0 ||
+        strcmp(filename, "..") == 0) {
+        return false;
+    }
+
+    bool has_extension = false;
+    for (size_t i = 0; i < length; ++i) {
+        char character = filename[i];
+        if (character == '.') {
+            has_extension = i > 0 && i + 1 < length;
+            continue;
+        }
+        if (!((character >= 'a' && character <= 'z') ||
+              (character >= 'A' && character <= 'Z') ||
+              (character >= '0' && character <= '9') ||
+              character == '_' || character == '-')) {
+            return false;
+        }
+    }
+    return has_extension;
+}
+
+static bool extract_upload_filename(const char *request, size_t request_length,
+                                   char *filename, size_t filename_capacity) {
+    static const char header_name[] = "X-Filename:";
+    bool found_filename = false;
+    size_t offset = 0;
+
+    while (offset < request_length) {
+        size_t line_start = offset;
+        while (offset < request_length && request[offset] != '\n') {
+            ++offset;
+        }
+        size_t line_end = offset;
+        if (offset < request_length) {
+            ++offset;
+        }
+        if (line_end > line_start && request[line_end - 1] == '\r') {
+            --line_end;
+        }
+        size_t line_length = line_end - line_start;
+        if (!header_name_matches(request + line_start, line_length,
+                                 header_name)) {
+            continue;
+        }
+        if (found_filename) {
+            return false;
+        }
+        found_filename = true;
+
+        size_t value_start = line_start + sizeof(header_name) - 1;
+        while (value_start < line_end &&
+               (request[value_start] == ' ' || request[value_start] == '\t')) {
+            ++value_start;
+        }
+        size_t value_length = line_end - value_start;
+        while (value_length > 0 &&
+               (request[value_start + value_length - 1] == ' ' ||
+                request[value_start + value_length - 1] == '\t')) {
+            --value_length;
+        }
+        if (value_length == 0 || value_length >= filename_capacity) {
+            return false;
+        }
+        memcpy(filename, request + value_start, value_length);
+        filename[value_length] = '\0';
+    }
+
+    return found_filename && upload_image_filename_is_valid(filename);
+}
+
+static void set_upload_result(const char *message) {
+    snprintf(upload_result, sizeof(upload_result), "%s", message);
+}
+
+static void set_upload_filename_result(const char *prefix,
+                                       const char *filename) {
+    snprintf(upload_result, sizeof(upload_result), "%s%s", prefix, filename);
+}
+
+static bool create_upload_file(const char *filename) {
+    const char *extension = strrchr(filename, '.');
+    size_t stem_length = extension ? (size_t)(extension - filename)
+                                   : strlen(filename);
+
+    for (unsigned int suffix = 0; suffix < 1000; ++suffix) {
+        char candidate[MAX_UPLOAD_FILENAME_LENGTH + 16];
+        int candidate_length;
+        if (suffix == 0) {
+            candidate_length = snprintf(candidate, sizeof(candidate), "%s",
+                                        filename);
+        } else {
+            candidate_length = snprintf(candidate, sizeof(candidate), "%.*s_%u%s",
+                                        (int)stem_length, filename, suffix,
+                                        extension ? extension : "");
+        }
+        if (candidate_length < 0 ||
+            (size_t)candidate_length >= sizeof(candidate)) {
+            set_upload_result("The image filename is too long.");
+            return false;
+        }
+
+        int path_length = snprintf(image_upload.path,
+                                   sizeof(image_upload.path), "0:/%s",
+                                   candidate);
+        if (path_length < 0 ||
+            (size_t)path_length >= sizeof(image_upload.path)) {
+            set_upload_result("The image filename is too long.");
+            return false;
+        }
+
+        FRESULT result = f_open(&image_upload.file, image_upload.path,
+                                FA_CREATE_NEW | FA_WRITE);
+        if (result == FR_OK) {
+            image_upload.file_open = true;
+            set_upload_filename_result("Receiving ", candidate);
+            return true;
+        }
+        if (result != FR_EXIST) {
+            LOG_ERROR("Unable to create uploaded image (%d)", result);
+            set_upload_result("Unable to create the image on the SD card.");
+            return false;
+        }
+    }
+
+    set_upload_result("Unable to find an unused filename on the SD card.");
+    return false;
+}
+
+static void close_upload_storage(bool remove_partial_file) {
+    if (image_upload.file_open) {
+        FRESULT result = f_close(&image_upload.file);
+        if (result != FR_OK) {
+            LOG_ERROR("Unable to close uploaded image (%d)", result);
+            image_upload.failed = true;
+        }
+        image_upload.file_open = false;
+    }
+
+    if (remove_partial_file && image_upload.path[0] != '\0') {
+        FRESULT result = f_unlink(image_upload.path);
+        if (result != FR_OK && result != FR_NO_FILE) {
+            LOG_ERROR("Unable to remove incomplete uploaded image (%d)",
+                      result);
+        }
+    }
+
+    if (image_upload.mounted_here && image_upload.card) {
+        FRESULT result = f_unmount(image_upload.card->pcName);
+        if (result != FR_OK) {
+            LOG_ERROR("Unable to unmount SD card after image upload (%d)",
+                      result);
+            image_upload.failed = true;
+        }
+        image_upload.mounted_here = false;
+    }
+}
+
+err_t httpd_post_begin(void *connection, const char *uri,
+                       const char *http_request, u16_t http_request_length,
+                       int content_length, char *response_uri,
+                       u16_t response_uri_length, u8_t *post_auto_window) {
+    if (strcmp(uri, "/upload.cgi") != 0) {
+        return ERR_VAL;
+    }
+
+    set_upload_result("Upload rejected.");
+    if (image_upload.active || content_length <= 0 ||
+        (uint32_t)content_length > MAX_IMAGE_UPLOAD_SIZE) {
+        set_upload_result("Choose an image no larger than 5 MiB.");
+        snprintf(response_uri, response_uri_length, "/upload.shtml");
+        return ERR_VAL;
+    }
+
+    char filename[MAX_UPLOAD_FILENAME_LENGTH + 1];
+    if (!extract_upload_filename(http_request, http_request_length, filename,
+                                 sizeof(filename))) {
+        set_upload_result("Use a simple image filename (letters, numbers, '.', '_' or '-').");
+        snprintf(response_uri, response_uri_length, "/upload.shtml");
+        return ERR_VAL;
+    }
+
+    memset(&image_upload, 0, sizeof(image_upload));
+    image_upload.connection = connection;
+    image_upload.expected_size = (uint32_t)content_length;
+    image_upload.card = sd_get_by_num(0);
+    if (!image_upload.card) {
+        set_upload_result("No SD card is configured.");
+        snprintf(response_uri, response_uri_length, "/upload.shtml");
+        return ERR_VAL;
+    }
+
+    if (!log_is_active()) {
+        FRESULT result = f_mount(&image_upload.card->fatfs,
+                                 image_upload.card->pcName, 1);
+        if (result != FR_OK) {
+            LOG_ERROR("Unable to mount SD card for image upload (%d)", result);
+            set_upload_result("Unable to access the SD card.");
+            snprintf(response_uri, response_uri_length, "/upload.shtml");
+            return ERR_VAL;
+        }
+        image_upload.mounted_here = true;
+    }
+
+    if (!create_upload_file(filename)) {
+        close_upload_storage(false);
+        snprintf(response_uri, response_uri_length, "/upload.shtml");
+        return ERR_VAL;
+    }
+
+    image_upload.active = true;
+    *post_auto_window = 1;
+    return ERR_OK;
+}
+
+err_t httpd_post_receive_data(void *connection, struct pbuf *p) {
+    err_t result = ERR_OK;
+    if (!p) {
+        return ERR_ARG;
+    }
+
+    if (!image_upload.active || image_upload.connection != connection) {
+        result = ERR_VAL;
+    } else {
+        for (struct pbuf *segment = p; segment; segment = segment->next) {
+            uint32_t segment_length = segment->len;
+            if (image_upload.received_size > image_upload.expected_size ||
+                segment_length > image_upload.expected_size -
+                                     image_upload.received_size) {
+                image_upload.failed = true;
+                image_upload.received_size = image_upload.expected_size + 1;
+                continue;
+            }
+
+            if (!image_upload.failed && segment_length > 0) {
+                UINT bytes_written = 0;
+                FRESULT write_result =
+                    f_write(&image_upload.file, segment->payload,
+                            (UINT)segment_length, &bytes_written);
+                if (write_result != FR_OK ||
+                    bytes_written != segment_length) {
+                    LOG_ERROR("Failed to write uploaded image (%d), wrote %u of %u bytes",
+                              write_result, (unsigned int)bytes_written,
+                              (unsigned int)segment_length);
+                    image_upload.failed = true;
+                }
+            }
+            if (image_upload.received_size <= image_upload.expected_size) {
+                image_upload.received_size += segment_length;
+            }
+        }
+    }
+
+    pbuf_free(p);
+    return result;
+}
+
+static void finish_image_upload(void) {
+    bool success = image_upload.active && !image_upload.failed &&
+                   image_upload.received_size == image_upload.expected_size;
+    char filename[UPLOAD_PATH_CAPACITY] = {0};
+    if (success) {
+        const char *stored_name = strrchr(image_upload.path, '/');
+        if (stored_name) {
+            snprintf(filename, sizeof(filename), "%s", stored_name + 1);
+        }
+        FRESULT result = f_sync(&image_upload.file);
+        if (result != FR_OK) {
+            LOG_ERROR("Unable to sync uploaded image (%d)", result);
+            image_upload.failed = true;
+            success = false;
+        }
+    } else if (image_upload.active) {
+        image_upload.failed = true;
+    }
+
+    close_upload_storage(!success);
+    if (image_upload.failed) {
+        success = false;
+    }
+    if (success) {
+        set_upload_filename_result("Saved to SD-card root: ", filename);
+        LOG_INFO("Saved uploaded image to SD-card root: %s", filename);
+    } else if (image_upload.active) {
+        set_upload_result("Image upload failed. Check the SD card before retrying.");
+    }
+
+    image_upload.active = false;
+    image_upload.connection = NULL;
+}
+
+void httpd_post_finished(void *connection, char *response_uri,
+                         u16_t response_uri_length) {
+    if (image_upload.active && image_upload.connection == connection) {
+        finish_image_upload();
+        snprintf(response_uri, response_uri_length, "/upload.shtml");
+    }
 }
 
 static void start_scan(void) {
@@ -433,10 +837,11 @@ static bool serve_scan_page(char *selected_ssid, size_t ssid_capacity,
 
 bool wifi_ap_scan_wait_for_client(char *selected_ssid, size_t ssid_capacity,
                                   char *selected_password,
-                                  size_t password_capacity) {
+                                  size_t password_capacity,
+                                  wifi_ap_scan_ready_callback on_ap_ready) {
     if (!selected_ssid || !selected_password || ssid_capacity == 0 ||
-        password_capacity == 0) {
-        LOG_ERROR("Wi-Fi setup requires valid credential output buffers");
+        password_capacity == 0 || !on_ap_ready) {
+        LOG_ERROR("Wi-Fi setup requires credential output buffers and an AP-ready callback");
         return false;
     }
     selected_ssid[0] = '\0';
@@ -472,7 +877,13 @@ bool wifi_ap_scan_wait_for_client(char *selected_ssid, size_t ssid_capacity,
     LOG_INFO("Temporary access point started");
     LOG_INFO("SSID: %s", AP_SSID);
     LOG_INFO("Password: %s", AP_PASSWORD);
-    LOG_INFO("Connect and open http://192.168.4.1/ within 20 seconds");
+
+    char ap_ip[IP4ADDR_STRLEN_MAX];
+    ip4addr_ntoa_r(netif_ip4_addr(&cyw43_state.netif[CYW43_ITF_AP]),
+                   ap_ip, sizeof(ap_ip));
+    snprintf(ap_ssid, sizeof(ap_ssid), "%s", AP_SSID);
+    on_ap_ready(AP_SSID, AP_PASSWORD, ap_ip);
+    LOG_INFO("Connect and open http://%s/ within 20 seconds", ap_ip);
 
     absolute_time_t deadline = make_timeout_time_ms(CLIENT_WAIT_MS);
     while (absolute_time_diff_us(get_absolute_time(), deadline) > 0) {

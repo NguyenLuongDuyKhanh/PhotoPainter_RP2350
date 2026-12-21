@@ -7,4 +7,5 @@ include_directories(../Logger)
 
 # Generate the link library
 add_library(GUI ${DIR_GUI_SRCS})
+target_include_directories(GUI PRIVATE "${lvgl_SOURCE_DIR}/src/extra/libs/qrcode")
 target_link_libraries(GUI PUBLIC Config LVGL)

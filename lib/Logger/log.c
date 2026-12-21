@@ -2,22 +2,30 @@
 
 #include "ff.h"
 #include "hw_config.h"
-#include "waveshare_PCF85063.h"
 
+#include <errno.h>
 #include <stdlib.h>
+#include <time.h>
+
+#include "pico/time.h"
 
 #define LOG_FILE_LIMIT (8u * 1024u)
 #define LOG_PATH_CAPACITY 80
 #define PENDING_LOG_CAPACITY 2048
+#define CACHED_TIME_PATH "0:/cached.json"
+#define CACHED_TIME_CAPACITY 64
 
 static char log_path[LOG_PATH_CAPACITY];
 static char pending_logs[PENDING_LOG_CAPACITY];
 static size_t pending_logs_length;
 static FSIZE_t log_file_size;
-static Time_data log_file_date;
+static struct tm log_file_date;
+static time_t log_epoch;
+static uint64_t log_epoch_anchor_us;
 static int startup_attempted;
 static int logger_active;
 static int has_log_file;
+static int has_log_time;
 
 static void report_fatfs_error(const char *operation, FRESULT result)
 {
@@ -33,39 +41,38 @@ static void unmount_after_start_failure(const char *drive)
     }
 }
 
-static int valid_time(const Time_data *time)
+static int valid_time(const struct tm *time)
 {
-    return time->years <= 99 && time->months >= 1 && time->months <= 12 &&
-           time->days >= 1 && time->days <= 31 && time->hours <= 23 &&
-           time->minutes <= 59 && time->seconds <= 59;
+    return time->tm_year >= 100 && time->tm_year <= 199 &&
+           time->tm_mon >= 0 && time->tm_mon <= 11 &&
+           time->tm_mday >= 1 && time->tm_mday <= 31 &&
+           time->tm_hour >= 0 && time->tm_hour <= 23 &&
+           time->tm_min >= 0 && time->tm_min <= 59 &&
+           time->tm_sec >= 0 && time->tm_sec <= 60;
 }
 
-static int same_date(const Time_data *left, const Time_data *right)
+static int same_date(const struct tm *left, const struct tm *right)
 {
-    return left->years == right->years && left->months == right->months &&
-           left->days == right->days;
+    return left->tm_year == right->tm_year &&
+           left->tm_mon == right->tm_mon &&
+           left->tm_mday == right->tm_mday;
 }
 
-static int open_new_log_file(const Time_data *time, FIL *file)
+static int open_new_log_file(const struct tm *time, FIL *file)
 {
     for (unsigned int suffix = 0; suffix < 10000; ++suffix) {
         int length;
         if (suffix == 0) {
             length = snprintf(log_path, sizeof(log_path),
-                              "0:/logs/20%02u-%02u-%02u_%02u-%02u.log",
-                              (unsigned int)time->years,
-                              (unsigned int)time->months,
-                              (unsigned int)time->days,
-                              (unsigned int)time->hours,
-                              (unsigned int)time->minutes);
+                              "0:/logs/%04d-%02d-%02d_%02d-%02d.log",
+                              time->tm_year + 1900, time->tm_mon + 1,
+                              time->tm_mday, time->tm_hour, time->tm_min);
         } else {
             length = snprintf(log_path, sizeof(log_path),
-                              "0:/logs/20%02u-%02u-%02u_%02u-%02u_%03u.log",
-                              (unsigned int)time->years,
-                              (unsigned int)time->months,
-                              (unsigned int)time->days,
-                              (unsigned int)time->hours,
-                              (unsigned int)time->minutes, suffix);
+                              "0:/logs/%04d-%02d-%02d_%02d-%02d_%03u.log",
+                              time->tm_year + 1900, time->tm_mon + 1,
+                              time->tm_mday, time->tm_hour, time->tm_min,
+                              suffix);
         }
         if (length < 0 || (size_t)length >= sizeof(log_path)) {
             printf("[ERROR] [logger] Log file path is too long\n");
@@ -97,9 +104,14 @@ static void write_log_bytes(const char *line, size_t length)
         return;
     }
 
-    Time_data now = PCF85063_GetTime();
-    if (!valid_time(&now)) {
-        printf("[ERROR] [logger] RTC returned an invalid date/time\n");
+    if (!has_log_time) {
+        return;
+    }
+    time_t epoch = log_epoch +
+                   (time_t)((time_us_64() - log_epoch_anchor_us) / 1000000u);
+    struct tm now;
+    if (gmtime_r(&epoch, &now) == NULL || !valid_time(&now)) {
+        printf("[ERROR] [logger] NTP timestamp is outside the supported range\n");
         return;
     }
 
@@ -162,6 +174,9 @@ static void write_log_bytes(const char *line, size_t length)
 
 static void flush_pending_logs(void)
 {
+    if (!has_log_time) {
+        return;
+    }
     size_t start = 0;
     while (start < pending_logs_length) {
         size_t end = start;
@@ -175,6 +190,171 @@ static void flush_pending_logs(void)
         start = end;
     }
     pending_logs_length = 0;
+}
+
+static void buffer_pending_log(const char *message, size_t length)
+{
+    if (length <= sizeof(pending_logs) - pending_logs_length) {
+        memcpy(pending_logs + pending_logs_length, message, length);
+        pending_logs_length += length;
+    } else {
+        printf("[ERROR] [logger] Pre-time log buffer is full\n");
+    }
+}
+
+static int parse_cached_epoch(const char *contents, time_t *epoch)
+{
+    static const char prefix[] = "{\"ntp_epoch\":";
+    if (strncmp(contents, prefix, sizeof(prefix) - 1) != 0) {
+        return -1;
+    }
+
+    const char *number = contents + sizeof(prefix) - 1;
+    if (*number < '0' || *number > '9' ||
+        (*number == '0' && number[1] >= '0' && number[1] <= '9')) {
+        return -1;
+    }
+    char *end = NULL;
+    errno = 0;
+    long long parsed = strtoll(number, &end, 10);
+    if (errno == ERANGE || end == number || parsed <= 0 ||
+        (time_t)parsed != parsed) {
+        return -1;
+    }
+    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') {
+        ++end;
+    }
+    if (*end++ != '}') {
+        return -1;
+    }
+    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') {
+        ++end;
+    }
+    if (*end != '\0') {
+        return -1;
+    }
+
+    *epoch = (time_t)parsed;
+    return 0;
+}
+
+static void load_cached_ntp_time(void)
+{
+    FIL file;
+    FRESULT result = f_open(&file, CACHED_TIME_PATH, FA_READ);
+    if (result == FR_NO_FILE) {
+        return;
+    }
+    if (result != FR_OK) {
+        report_fatfs_error("open cached NTP time", result);
+        return;
+    }
+
+    FSIZE_t size = f_size(&file);
+    char contents[CACHED_TIME_CAPACITY];
+    if (size == 0 || size >= sizeof(contents)) {
+        printf("[ERROR] [logger] Cached NTP time has an invalid file size\n");
+        result = f_close(&file);
+        if (result != FR_OK) {
+            report_fatfs_error("close cached NTP time", result);
+        }
+        return;
+    }
+
+    UINT bytes_read = 0;
+    result = f_read(&file, contents, (UINT)size, &bytes_read);
+    FRESULT close_result = f_close(&file);
+    if (result != FR_OK) {
+        report_fatfs_error("read cached NTP time", result);
+        if (close_result != FR_OK) {
+            report_fatfs_error("close cached NTP time", close_result);
+        }
+        return;
+    }
+    if (bytes_read != size) {
+        printf("[ERROR] [logger] Cached NTP time was read incompletely\n");
+        if (close_result != FR_OK) {
+            report_fatfs_error("close cached NTP time", close_result);
+        }
+        return;
+    }
+    if (close_result != FR_OK) {
+        report_fatfs_error("close cached NTP time", close_result);
+        return;
+    }
+    contents[bytes_read] = '\0';
+
+    time_t epoch;
+    struct tm converted;
+    if (parse_cached_epoch(contents, &epoch) != 0 ||
+        gmtime_r(&epoch, &converted) == NULL || !valid_time(&converted)) {
+        printf("[ERROR] [logger] Cached NTP time is invalid\n");
+        return;
+    }
+
+    log_epoch = epoch;
+    log_epoch_anchor_us = time_us_64();
+    has_log_time = 1;
+    printf("[INFO ] [logger] Loaded cached NTP time\n");
+}
+
+int log_set_ntp_time(time_t epoch)
+{
+    struct tm converted;
+    if (epoch <= 0 || gmtime_r(&epoch, &converted) == NULL ||
+        !valid_time(&converted)) {
+        printf("[ERROR] [logger] Refusing invalid NTP timestamp\n");
+        return -1;
+    }
+
+    log_epoch = epoch;
+    log_epoch_anchor_us = time_us_64();
+    has_log_time = 1;
+
+    if (!logger_active) {
+        return 0;
+    }
+
+    char contents[CACHED_TIME_CAPACITY];
+    int length = snprintf(contents, sizeof(contents),
+                          "{\"ntp_epoch\":%lld}\n", (long long)epoch);
+    if (length < 0 || (size_t)length >= sizeof(contents)) {
+        printf("[ERROR] [logger] Could not format cached NTP time\n");
+        flush_pending_logs();
+        return -1;
+    }
+
+    FIL file;
+    FRESULT result = f_open(&file, CACHED_TIME_PATH,
+                            FA_CREATE_ALWAYS | FA_WRITE);
+    if (result != FR_OK) {
+        report_fatfs_error("create cached NTP time", result);
+        flush_pending_logs();
+        return -1;
+    }
+
+    UINT bytes_written = 0;
+    result = f_write(&file, contents, (UINT)length, &bytes_written);
+    int success = result == FR_OK && bytes_written == (UINT)length;
+    if (!success) {
+        printf("[ERROR] [logger] Write cached NTP time failed (%d), wrote %u of %u bytes\n",
+               result, (unsigned int)bytes_written, (unsigned int)length);
+    }
+    if (result == FR_OK) {
+        result = f_sync(&file);
+        if (result != FR_OK) {
+            report_fatfs_error("sync cached NTP time", result);
+            success = 0;
+        }
+    }
+    result = f_close(&file);
+    if (result != FR_OK) {
+        report_fatfs_error("close cached NTP time", result);
+        success = 0;
+    }
+
+    flush_pending_logs();
+    return success ? 0 : -1;
 }
 
 void log_write(const char *format, ...)
@@ -211,15 +391,10 @@ void log_write(const char *format, ...)
     vsnprintf(message, length + 1, format, arguments);
     va_end(arguments);
 
-    if (logger_active) {
+    if (logger_active && has_log_time) {
         write_log_bytes(message, length);
-    } else if (!startup_attempted) {
-        if (length <= sizeof(pending_logs) - pending_logs_length) {
-            memcpy(pending_logs + pending_logs_length, message, length);
-            pending_logs_length += length;
-        } else {
-            printf("[ERROR] [logger] Pre-start log buffer is full\n");
-        }
+    } else if (logger_active || !startup_attempted) {
+        buffer_pending_log(message, length);
     }
 
     if (message != stack_buffer) {
@@ -263,6 +438,7 @@ int log_start(void)
     }
 
     logger_active = 1;
+    load_cached_ntp_time();
     flush_pending_logs();
     return 0;
 }

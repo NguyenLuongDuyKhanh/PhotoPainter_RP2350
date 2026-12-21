@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>PhotoPainter image upload result</title>
+    <link rel="stylesheet" href="/assets/web.css">
+</head>
+<body>
+    <main class="page">
+        <header class="brand">
+            <div class="brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 9a14 14 0 0 1 18 0"></path>
+                    <path d="M6.5 12.5a8.5 8.5 0 0 1 11 0"></path>
+                    <path d="M10 16a3.2 3.2 0 0 1 4 0"></path>
+                    <circle cx="12" cy="19" r="1"></circle>
+                </svg>
+            </div>
+            <div>
+                <p class="brand-name">PhotoPainter</p>
+                <p class="brand-caption">Local device dashboard</p>
+            </div>
+        </header>
+        <nav class="nav" aria-label="Main navigation">
+            <a class="nav-item" href="/">Home</a>
+            <a class="nav-item" href="/wifi">Wi-Fi</a>
+            <a class="nav-item active" href="/image_uploader" aria-current="page">Image uploader</a>
+        </nav>
+        <section class="card">
+            <h1>Image upload result</h1>
+            <p id="upload-result" class="upload-status"><!--#upload_result--></p>
+            <a class="action-link" href="/image_uploader">Upload another image</a>
+        </section>
+    </main>
+</body>
+</html>

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>PhotoPainter image uploader</title>
+    <link rel="stylesheet" href="/assets/web.css">
+</head>
+<body>
+    <main class="page">
+        <header class="brand">
+            <div class="brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 9a14 14 0 0 1 18 0"></path>
+                    <path d="M6.5 12.5a8.5 8.5 0 0 1 11 0"></path>
+                    <path d="M10 16a3.2 3.2 0 0 1 4 0"></path>
+                    <circle cx="12" cy="19" r="1"></circle>
+                </svg>
+            </div>
+            <div>
+                <p class="brand-name">PhotoPainter</p>
+                <p class="brand-caption">Local device dashboard</p>
+            </div>
+        </header>
+        <nav class="nav" aria-label="Main navigation">
+            <a class="nav-item" href="/">Home</a>
+            <a class="nav-item" href="/wifi">Wi-Fi</a>
+            <a class="nav-item active" href="/image_uploader" aria-current="page">Image uploader</a>
+        </nav>
+        <section class="card">
+            <div class="card-header">
+                <div>
+                    <h1>Save an image to SD card</h1>
+                    <p class="description">Upload an image up to 5 MiB. It will be saved in the SD-card root.</p>
+                </div>
+            </div>
+            <form class="upload-form" id="image-upload-form"
+                  action="/upload.cgi" method="post" enctype="multipart/form-data">
+                <input id="image-file" type="file" accept="image/*" required>
+                <button id="upload-button" type="submit">Upload image</button>
+            </form>
+            <p class="upload-status" id="upload-status" role="status"><!--#upload_result--></p>
+        </section>
+        <footer class="footer">PhotoPainter &middot; Local Wi-Fi setup</footer>
+    </main>
+    <script src="/assets/app.js" defer></script>
+</body>
+</html>

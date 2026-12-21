@@ -8,6 +8,7 @@
 #include "haw/mpu6050_app.h"
 #include "json_sample.h"
 #include "ap_scan/wifi_ap_scan.h"
+#include "wifi_ap_setup_display.h"
 #include "lvgl_clock.h"
 
 #include <time.h>
@@ -50,6 +51,14 @@ static void chargeState_callback(uint gpio, uint32_t events)
         else {  // charge complete
             ledCharged();
         }
+    }
+}
+
+static void show_wifi_ap_setup(const char *ssid, const char *password,
+                               const char *ip_address)
+{
+    if (!display_wifi_ap_setup(ssid, password, ip_address)) {
+        LOG_ERROR("Failed to display Wi-Fi access-point instructions");
     }
 }
 
@@ -98,7 +107,8 @@ int main(void)
     char selected_password[65];
     bool selected_wifi =
         wifi_ap_scan_wait_for_client(selected_ssid, sizeof(selected_ssid),
-                                     selected_password, sizeof(selected_password));
+                                     selected_password, sizeof(selected_password),
+                                     show_wifi_ap_setup);
 
     LOG_DEBUG("Successfully test log main() start");
 
@@ -124,6 +134,9 @@ int main(void)
     if (ntp_get_time(selected_wifi ? selected_ssid : NULL,
                      selected_wifi ? selected_password : NULL, &ntp_epoch)) {
         rtc_set_system_time_from_ntp(ntp_epoch);
+        if (log_set_ntp_time(ntp_epoch) != 0) {
+            LOG_ERROR("Failed to persist the NTP time cache");
+        }
         if (display_ntp_clock(ntp_epoch)) {
             LOG_INFO("Holding NTP clock on e-paper for %u ms", NTP_CLOCK_HOLD_MS);
             sleep_ms(NTP_CLOCK_HOLD_MS);
