@@ -93,7 +93,8 @@ seconds for a device to connect. The serial log also prints the connection
 details. Once connected, open `http://192.168.4.1/` in a browser to see the
 device dashboard, including the access-point SSID and IP address. Use `/wifi`
 to view nearby networks; scans and the page update every 10 seconds. Use
-`/image_uploader` to upload an image to the SD card. Saved networks have a
+`/images` to browse files in `/pic`, preview BMPs, remove files, and upload BMP
+images. Saved networks have a
 **Connect** button. Selecting one attempts to connect with its stored
 password while keeping the setup page available; after a successful
 connection, the access point and web server shut down and normal startup
@@ -109,11 +110,12 @@ root with an empty `saved_wifi` array if it is missing. Existing files are
 validated for that array and string `ssid`/`password` fields; invalid files are
 left unchanged and reported in the serial log. Validation is limited to 64 KiB.
 
-The image uploader accepts images up to 5 MiB. Files are streamed to the root
-of the SD card without buffering the complete upload in RAM. If a filename
+The image uploader accepts BMP files up to 5 MiB. Files are streamed to `/pic`
+on the SD card without buffering the complete upload in RAM. If a filename
 already exists, a numeric suffix is added rather than overwriting the existing
-image. The browser accepts common image files and filenames containing letters,
-numbers, periods, underscores, and hyphens.
+image. Filenames may contain letters, numbers, periods, underscores, and
+hyphens. The `/images` page lists up to 32 files at a time; BMP data is streamed
+to the browser only when its Preview button is selected.
 
 ## E-paper image transfer with DMA
 

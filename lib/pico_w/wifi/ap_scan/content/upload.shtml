@@ -26,12 +26,12 @@
         <nav class="nav" aria-label="Main navigation">
             <a class="nav-item" href="/">Home</a>
             <a class="nav-item" href="/wifi">Wi-Fi</a>
-            <a class="nav-item active" href="/image_uploader" aria-current="page">Image uploader</a>
+            <a class="nav-item active" href="/images" aria-current="page">Images</a>
         </nav>
         <section class="card">
             <h1>Image upload result</h1>
             <p id="upload-result" class="upload-status"><!--#upload_result--></p>
-            <a class="action-link" href="/image_uploader">Upload another image</a>
+            <a class="action-link" href="/images">Back to images</a>
         </section>
     </main>
 </body>

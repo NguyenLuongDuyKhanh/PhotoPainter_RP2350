@@ -117,8 +117,8 @@ changes. A numeric suffix distinguishes files created in the same minute.
 
 During the temporary Wi-Fi setup access point, open the device dashboard to
 view the access-point SSID and IP address. The `/wifi` page scans for nearby
-networks, and `/image_uploader` saves images up to 5 MiB directly to the root
-of the SD card. Uploads are streamed to the card, and existing files are
-preserved by adding a numeric suffix when needed.
+networks, and `/images` lists files in `/pic`, previews BMPs on demand, removes
+files, and uploads BMPs up to 5 MiB. Uploads are streamed to the card, and
+existing files are preserved by adding a numeric suffix when needed.
 
 ---

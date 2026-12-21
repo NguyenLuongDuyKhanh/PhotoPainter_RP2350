@@ -25,7 +25,7 @@
         <nav class="nav" aria-label="Main navigation">
             <a class="nav-item active" href="/" aria-current="page">Home</a>
             <a class="nav-item" href="/wifi">Wi-Fi</a>
-            <a class="nav-item" href="/image_uploader">Image uploader</a>
+            <a class="nav-item" href="/images">Images</a>
         </nav>
         <section class="card">
             <div class="card-header">
@@ -55,7 +55,7 @@
             </div>
             <div class="action-links">
                 <a class="action-link" href="/wifi">Scan for Wi-Fi networks</a>
-                <a class="action-link" href="/image_uploader">Upload an image</a>
+                <a class="action-link" href="/images">Manage images</a>
             </div>
         </section>
         <footer class="footer">PhotoPainter &middot; Local Wi-Fi setup</footer>

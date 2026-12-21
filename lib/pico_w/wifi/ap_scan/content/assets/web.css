@@ -126,6 +126,34 @@ code { color: #858e97; font-family: ui-monospace, SFMono-Regular, Menlo, monospa
 .action-link { padding: 10px 14px; border-radius: 6px; background: var(--green); color: #fff; font-weight: 650; text-decoration: none; }
 .action-link:hover { background: var(--green-dark); }
 .action-link:focus-visible { outline: 2px solid var(--green-dark); outline-offset: 2px; }
+.file-action-status { margin: 14px 0; color: var(--muted); font-size: 13px; }
+.files-list { margin: 0; padding: 0; list-style: none; }
+.file-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 0; border-top: 1px solid var(--line); }
+.file-meta { display: flex; min-width: 0; flex-direction: column; }
+.file-name { overflow-wrap: anywhere; font-weight: 650; }
+.file-size, .file-unavailable { color: var(--muted); font-size: 12px; }
+.file-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; }
+.file-actions form { margin: 0; }
+.file-actions button, .secondary-button {
+    padding: 7px 11px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--green);
+    color: #fff;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 650;
+    cursor: pointer;
+}
+.file-actions button:hover, .secondary-button:hover { background: var(--green-dark); }
+.file-actions button:focus-visible, .secondary-button:focus-visible { outline: 2px solid var(--green-dark); outline-offset: 2px; }
+.file-actions .delete-button { background: #a64b4b; }
+.file-actions .delete-button:hover { background: #813737; }
+.file-preview { margin: 16px 0; padding: 14px; border: 1px solid var(--line); border-radius: 7px; background: #f8f9fa; }
+.preview-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.preview-header h2 { margin: 0; overflow-wrap: anywhere; font-size: 16px; }
+.file-preview img { display: block; width: 100%; height: auto; margin-top: 12px; border: 1px solid var(--line); background: #fff; image-rendering: pixelated; }
+.preview-status { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
 .upload-form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
 .upload-form input[type="file"] { flex: 1 1 240px; min-width: 0; }
 .upload-form button {
@@ -152,4 +180,6 @@ code { color: #858e97; font-family: ui-monospace, SFMono-Regular, Menlo, monospa
     .network-details { flex-wrap: wrap; gap: 7px 12px; }
     .signal { text-align: left; }
     code { overflow-wrap: anywhere; }
+    .file-item { align-items: flex-start; flex-direction: column; }
+    .file-actions { flex-wrap: wrap; }
 }

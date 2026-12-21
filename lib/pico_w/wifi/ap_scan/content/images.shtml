@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>PhotoPainter image uploader</title>
+    <title>PhotoPainter images</title>
     <link rel="stylesheet" href="/assets/web.css">
 </head>
 <body>
@@ -25,19 +25,39 @@
         <nav class="nav" aria-label="Main navigation">
             <a class="nav-item" href="/">Home</a>
             <a class="nav-item" href="/wifi">Wi-Fi</a>
-            <a class="nav-item active" href="/image_uploader" aria-current="page">Image uploader</a>
+            <a class="nav-item active" href="/images" aria-current="page">Images</a>
         </nav>
         <section class="card">
             <div class="card-header">
                 <div>
-                    <h1>Save an image to SD card</h1>
-                    <p class="description">Upload an image up to 5 MiB. It will be saved in the SD-card root.</p>
+                    <h1>Files in /pic</h1>
+                    <p class="description">Preview BMP images or remove files from the SD card.</p>
+                </div>
+            </div>
+            <p class="file-action-status" role="status"><!--#action--></p>
+            <div class="file-preview" id="file-preview" hidden>
+                <div class="preview-header">
+                    <h2 id="preview-title"></h2>
+                    <button class="secondary-button" id="close-preview" type="button">Close</button>
+                </div>
+                <img id="preview-image" alt="">
+                <p class="preview-status" id="preview-status" role="status"></p>
+            </div>
+            <ul class="files-list">
+                <!--#files-->
+            </ul>
+        </section>
+        <section class="card">
+            <div class="card-header">
+                <div>
+                    <h1>Upload an image</h1>
+                    <p class="description">BMP images up to 5 MiB are saved in /pic on the SD card.</p>
                 </div>
             </div>
             <form class="upload-form" id="image-upload-form"
                   action="/upload.cgi" method="post" enctype="multipart/form-data">
-                <input id="image-file" type="file" accept="image/*" required>
-                <button id="upload-button" type="submit">Upload image</button>
+                <input id="image-file" type="file" accept=".bmp,image/bmp" required>
+                <button id="upload-button" type="submit">Upload BMP</button>
             </form>
             <p class="upload-status" id="upload-status" role="status"><!--#upload_result--></p>
         </section>
