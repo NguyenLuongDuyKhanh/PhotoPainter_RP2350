@@ -84,38 +84,11 @@ third attempt, that can take about 5 minutes total; if all servers fail, an
 error is logged after about 5 minutes 10 seconds. DNS failures that return
 immediately can shorten these times.
 
-## Temporary Wi-Fi scan access point
+## Wi-Fi setup and web app
 
-On startup, the e-paper setup screen shows QR codes for joining the `picow_test`
-access point (password `password`) and opening its setup page, along with
-manual connection details. After drawing the screen, the Pico W waits up to 20
-seconds for a device to connect. The serial log also prints the connection
-details. Once connected, open `http://192.168.4.1/` in a browser to see the
-device dashboard, including the access-point SSID and IP address. Use `/wifi`
-to view nearby networks; scans and the page update every 10 seconds. Use
-`/images` to browse files in `/pic`, preview BMPs, remove files, and upload BMP
-images. Saved networks have a
-**Connect** button. Selecting one attempts to connect with its stored
-password while keeping the setup page available; after a successful
-connection, the access point and web server shut down and normal startup
-continues using those credentials for NTP. A failed attempt leaves the setup
-page running so another network can be selected. Captive-portal checks and
-other unknown URLs redirect to the home page. If no device connects within 20
-seconds, the access point shuts down and normal PhotoPainter startup continues.
-Scan records are grouped by BSSID, keeping the strongest RSSI measurement for
-each access point; different BSSIDs sharing an SSID remain separate entries.
-Networks with a non-empty saved password are marked **Saved** in the list.
-Before serving the page, the firmware creates `save_wifi.json` at the SD-card
-root with an empty `saved_wifi` array if it is missing. Existing files are
-validated for that array and string `ssid`/`password` fields; invalid files are
-left unchanged and reported in the serial log. Validation is limited to 64 KiB.
-
-The image uploader accepts BMP files up to 5 MiB. Files are streamed to `/pic`
-on the SD card without buffering the complete upload in RAM. If a filename
-already exists, a numeric suffix is added rather than overwriting the existing
-image. Filenames may contain letters, numbers, periods, underscores, and
-hyphens. The `/images` page lists up to 32 files at a time; BMP data is streamed
-to the browser only when its Preview button is selected.
+For access-point setup, dashboard routes, saved Wi-Fi configuration,
+browser-side image conversion, upload limits, and SD-card image management,
+see [CONFIGURATION_WEB_APP_INSTRUCTIONS.md](./CONFIGURATION_WEB_APP_INSTRUCTIONS.md).
 
 ## E-paper image transfer with DMA
 
@@ -142,13 +115,11 @@ pixels using exactly the seven e-paper colors: black `(0,0,0)`, white
 480 × 800. The firmware does not decode the JPEGs on the card, and the 32-bit
 BMPs are not compatible with this reader.
 
-The reader compares each pixel against those seven exact RGB values. For any
-other color it currently leaves the destination color undefined, which can
-produce visibly corrupted pixels. Either convert images to the exact seven
-colors before putting them in `pic/`, or update the firmware to map arbitrary
-input colors to the nearest supported color and reject malformed or truncated
-BMPs. Keep only the final, firmware-compatible BMPs in `pic/`, which is the
-directory scanned in automatic mode.
+The reader validates the BMP headers, dimensions, row orientation, and pixel
+data, and rejects colors outside those seven exact values. Standard bottom-up
+and top-down BMP row ordering are both handled. Keep only final,
+firmware-compatible BMPs in `pic/`, which is the directory scanned in
+automatic mode.
 
 Card inspection on 2026-12-20 found that the 20 BMPs in `pic/` were complete,
 uncompressed 24-bit files at the supported panel dimensions. However,
@@ -162,9 +133,9 @@ were inspected from the mounted card without modifying them.
 
 Two additional implementation checks are relevant when troubleshooting:
 
-- The reader does not account for BMP's bottom-up row order, so standard
-  positive-height BMPs may display vertically inverted. It also must check
-  actual byte counts returned by `f_read`, not only its status.
+- BMPs must be uncompressed 24-bit images at 800 × 480 or 480 × 800 and use
+  only the seven supported colors. Malformed, truncated, or incompatible BMPs
+  are rejected instead of being displayed with undefined pixels.
 - `fil2array()` reads filenames from `fileList.txt` without trimming CR/LF
   before using them as paths. Trim line endings before `f_open`.
 - In `lib/Config/hw_config.c`, duplicate `.ss_gpio` initializers overwrite

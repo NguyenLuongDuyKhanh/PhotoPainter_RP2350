@@ -62,7 +62,13 @@ int EPD_7in3f_display_BMP(const char *path, float vol)
     Paint_SelectImage(BlackImage);
     Paint_Clear(EPD_7IN3F_WHITE);
     
-    GUI_ReadBmp_RGB_7Color(path, 0, 0);
+    if (GUI_ReadBmp_RGB_7Color(path, 0, 0) != 0) {
+        LOG_ERROR("Unable to display invalid BMP: %s", path);
+        run_unmount();
+        EPD_7IN3F_Sleep();
+        free(BlackImage);
+        return -1;
+    }
 
     if(Paint_GetRotate() == 90)
         Paint_SetRotate(270);

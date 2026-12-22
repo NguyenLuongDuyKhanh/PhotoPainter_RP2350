@@ -117,8 +117,13 @@ changes. A numeric suffix distinguishes files created in the same minute.
 
 During the temporary Wi-Fi setup access point, open the device dashboard to
 view the access-point SSID and IP address. The `/wifi` page scans for nearby
-networks, and `/images` lists files in `/pic`, previews BMPs on demand, removes
-files, and uploads BMPs up to 5 MiB. Uploads are streamed to the card, and
-existing files are preserved by adding a numeric suffix when needed.
+networks, and `/images` lists files in `/pic`, previews BMPs on demand, and
+removes files. It accepts browser-decodable BMP, JPEG, PNG, WebP, GIF, and AVIF
+images, converts them locally in the browser to the display's seven-color BMP
+format, then streams the converted file (up to 5 MiB) and original image (up
+to 25 MiB) to `/pic` and `/pic_raw` on the card. Existing files are preserved
+by adding a numeric suffix when needed. See
+[CONFIGURATION_WEB_APP_INSTRUCTIONS.md](./CONFIGURATION_WEB_APP_INSTRUCTIONS.md)
+for setup, saved-network, and upload details.
 
 ---

@@ -33,6 +33,8 @@
 #define MAX_PIC_FILES 32
 #define AP_CLIENT_CAPACITY 16
 #define MAX_IMAGE_UPLOAD_SIZE (5u * 1024u * 1024u)
+#define MAX_RAW_UPLOAD_SIZE (25u * 1024u * 1024u)
+#define N_COLOR_ACT_SIZE 772u
 #define MAX_UPLOAD_FILENAME_LENGTH 48
 #define UPLOAD_PATH_CAPACITY 80
 
@@ -58,6 +60,7 @@ typedef struct {
     uint32_t expected_size;
     uint32_t received_size;
     char path[UPLOAD_PATH_CAPACITY];
+    bool raw;
     bool active;
     bool file_open;
     bool mounted_here;
@@ -69,7 +72,7 @@ typedef struct {
     sd_card_t *card;
     bool mounted_here;
     bool file_open;
-} preview_file_t;
+} web_file_t;
 
 static char pending_results[SCAN_HTML_CAPACITY];
 static size_t pending_results_length;
@@ -90,7 +93,7 @@ static size_t requested_credential_index;
 static volatile connection_status_t connection_status;
 static absolute_time_t next_scan_time;
 static image_upload_t image_upload;
-static char upload_result[128] = "Choose a BMP image to upload.";
+static char upload_result[128] = "Choose an image to convert and upload.";
 static char file_action_result[128] = "Files in the SD-card /pic folder.";
 static char ap_ssid[33] = AP_SSID;
 static char ap_ip[IP4ADDR_STRLEN_MAX] = "192.168.4.1";
@@ -112,8 +115,9 @@ static const char *delete_image_cgi_handler(int index, int parameter_count,
                                             char *parameter_names[],
                                             char *parameter_values[]);
 static bool extract_upload_filename(const char *request, size_t request_length,
-                                   char *filename, size_t filename_capacity);
-static bool upload_image_filename_is_valid(const char *filename);
+                                   char *filename, size_t filename_capacity,
+                                   bool raw);
+static bool upload_image_filename_is_valid(const char *filename, bool raw);
 static bool is_bmp_filename(const char *filename);
 static void set_upload_result(const char *message);
 static void finish_image_upload(void);
@@ -231,13 +235,36 @@ static bool pic_filename_is_safe(const char *filename) {
     return true;
 }
 
-static bool is_bmp_filename(const char *filename) {
+static bool filename_has_extension(const char *filename,
+                                   const char *expected_extension) {
     const char *extension = strrchr(filename, '.');
-    return extension && extension[1] &&
-           (extension[1] == 'b' || extension[1] == 'B') &&
-           (extension[2] == 'm' || extension[2] == 'M') &&
-           (extension[3] == 'p' || extension[3] == 'P') &&
-           extension[4] == '\0';
+    if (!extension || extension[1] == '\0') {
+        return false;
+    }
+
+    ++extension;
+    size_t extension_length = strlen(extension);
+    if (extension_length != strlen(expected_extension)) {
+        return false;
+    }
+    for (size_t i = 0; i < extension_length; ++i) {
+        char actual = extension[i];
+        char expected = expected_extension[i];
+        if (actual >= 'A' && actual <= 'Z') {
+            actual = (char)(actual + ('a' - 'A'));
+        }
+        if (expected >= 'A' && expected <= 'Z') {
+            expected = (char)(expected + ('a' - 'A'));
+        }
+        if (actual != expected) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool is_bmp_filename(const char *filename) {
+    return filename_has_extension(filename, "bmp");
 }
 
 static bool build_pic_file_list(void) {
@@ -813,67 +840,89 @@ static bool preview_id_from_uri(const char *uri, size_t *file_index) {
     return true;
 }
 
-static void release_preview_file(preview_file_t *preview) {
-    if (!preview) {
+static void release_web_file(web_file_t *web_file) {
+    if (!web_file) {
         return;
     }
-    if (preview->file_open) {
-        FRESULT result = f_close(&preview->file);
+    if (web_file->file_open) {
+        FRESULT result = f_close(&web_file->file);
         if (result != FR_OK) {
-            LOG_ERROR("Unable to close BMP preview file (%d)", result);
+            LOG_ERROR("Unable to close custom web file (%d)", result);
         }
     }
-    unmount_web_sd_card(preview->card, preview->mounted_here);
-    free(preview);
+    unmount_web_sd_card(web_file->card, web_file->mounted_here);
+    free(web_file);
 }
 
 int fs_open_custom(struct fs_file *file, const char *name) {
-    size_t file_index = 0;
-    if (!file || !name || !preview_id_from_uri(name, &file_index) ||
-        !is_bmp_filename(pic_filenames[file_index])) {
+    if (!file || !name) {
         return 0;
     }
 
-    preview_file_t *preview = calloc(1, sizeof(*preview));
-    if (!preview) {
-        LOG_ERROR("Unable to allocate a BMP preview file handle");
+    bool palette_file =
+        strcmp(name, "/tools/E-PAPER-ACT/N-color.act") == 0;
+    size_t file_index = 0;
+    if (!palette_file &&
+        (!preview_id_from_uri(name, &file_index) ||
+         !is_bmp_filename(pic_filenames[file_index]))) {
+        return 0;
+    }
+
+    web_file_t *web_file = calloc(1, sizeof(*web_file));
+    if (!web_file) {
+        LOG_ERROR("Unable to allocate a custom web file handle");
         return 0;
     }
 
     FRESULT result =
-        mount_web_sd_card(&preview->card, &preview->mounted_here);
+        mount_web_sd_card(&web_file->card, &web_file->mounted_here);
     if (result != FR_OK) {
-        free(preview);
+        free(web_file);
         return 0;
     }
 
-    char path[FF_LFN_BUF + 8];
-    int path_length = snprintf(path, sizeof(path), "0:/pic/%s",
-                               pic_filenames[file_index]);
-    if (path_length < 0 || (size_t)path_length >= sizeof(path)) {
-        release_preview_file(preview);
-        return 0;
+    char path[FF_LFN_BUF + 16];
+    if (palette_file) {
+        snprintf(path, sizeof(path), "0:/tools/E-PAPER-ACT/N-color.act");
+    } else {
+        int path_length = snprintf(path, sizeof(path), "0:/pic/%s",
+                                   pic_filenames[file_index]);
+        if (path_length < 0 || (size_t)path_length >= sizeof(path)) {
+            release_web_file(web_file);
+            return 0;
+        }
     }
 
-    result = f_open(&preview->file, path, FA_READ);
+    result = f_open(&web_file->file, path, FA_READ);
     if (result != FR_OK) {
-        LOG_ERROR("Unable to open BMP preview file (%d)", result);
-        release_preview_file(preview);
+        LOG_ERROR("Unable to open custom web file %s (%d)", path, result);
+        release_web_file(web_file);
         return 0;
     }
-    preview->file_open = true;
+    web_file->file_open = true;
 
-    FSIZE_t file_size = f_size(&preview->file);
-    uint8_t signature[2];
-    UINT bytes_read = 0;
-    result = f_read(&preview->file, signature, sizeof(signature), &bytes_read);
-    if (result != FR_OK || bytes_read != sizeof(signature) ||
-        signature[0] != 'B' || signature[1] != 'M' ||
-        file_size < 54 || file_size > INT_MAX ||
-        f_lseek(&preview->file, 0) != FR_OK) {
-        LOG_ERROR("The selected file is not a readable BMP preview");
-        release_preview_file(preview);
-        return 0;
+    FSIZE_t file_size = f_size(&web_file->file);
+    if (palette_file) {
+        if (file_size != N_COLOR_ACT_SIZE) {
+            LOG_ERROR("N-color.act must be %u bytes, got %lu",
+                      (unsigned int)N_COLOR_ACT_SIZE,
+                      (unsigned long)file_size);
+            release_web_file(web_file);
+            return 0;
+        }
+    } else {
+        uint8_t signature[2];
+        UINT bytes_read = 0;
+        result = f_read(&web_file->file, signature, sizeof(signature),
+                        &bytes_read);
+        if (result != FR_OK || bytes_read != sizeof(signature) ||
+            signature[0] != 'B' || signature[1] != 'M' ||
+            file_size < 54 || file_size > INT_MAX ||
+            f_lseek(&web_file->file, 0) != FR_OK) {
+            LOG_ERROR("The selected file is not a readable BMP preview");
+            release_web_file(web_file);
+            return 0;
+        }
     }
 
     memset(file, 0, sizeof(*file));
@@ -881,15 +930,15 @@ int fs_open_custom(struct fs_file *file, const char *name) {
     file->len = (int)file_size;
     file->index = 0;
     file->flags = FS_FILE_FLAGS_HEADER_PERSISTENT;
-    file->pextension = preview;
+    file->pextension = web_file;
     return 1;
 }
 
 void fs_close_custom(struct fs_file *file) {
     if (file && file->pextension) {
-        preview_file_t *preview = file->pextension;
+        web_file_t *web_file = file->pextension;
         file->pextension = NULL;
-        release_preview_file(preview);
+        release_web_file(web_file);
     }
 }
 
@@ -899,15 +948,16 @@ int fs_read_custom(struct fs_file *file, char *buffer, int count) {
         return FS_READ_EOF;
     }
 
-    preview_file_t *preview = file->pextension;
+    web_file_t *web_file = file->pextension;
     UINT bytes_read = 0;
-    FRESULT result = f_read(&preview->file, buffer, (UINT)count, &bytes_read);
+    FRESULT result =
+        f_read(&web_file->file, buffer, (UINT)count, &bytes_read);
     if (result != FR_OK) {
-        LOG_ERROR("Unable to read BMP preview data (%d)", result);
+        LOG_ERROR("Unable to read custom web file (%d)", result);
         return FS_READ_EOF;
     }
     if (bytes_read == 0) {
-        LOG_ERROR("BMP preview ended before the expected file size");
+        LOG_ERROR("Custom web file ended before its expected size");
         return FS_READ_EOF;
     }
 
@@ -937,7 +987,18 @@ static bool header_name_matches(const char *header, size_t header_length,
     return true;
 }
 
-static bool upload_image_filename_is_valid(const char *filename) {
+static bool is_supported_raw_image_filename(const char *filename) {
+    static const char *extensions[] = {
+        "bmp", "jpg", "jpeg", "png", "webp", "gif", "avif"};
+    for (size_t i = 0; i < sizeof(extensions) / sizeof(extensions[0]); ++i) {
+        if (filename_has_extension(filename, extensions[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool upload_image_filename_is_valid(const char *filename, bool raw) {
     size_t length = strlen(filename);
     if (length == 0 || length > MAX_UPLOAD_FILENAME_LENGTH ||
         filename[0] == '.' || strcmp(filename, ".") == 0 ||
@@ -959,11 +1020,14 @@ static bool upload_image_filename_is_valid(const char *filename) {
             return false;
         }
     }
-    return has_extension && is_bmp_filename(filename);
+    return has_extension &&
+           (raw ? is_supported_raw_image_filename(filename)
+                : is_bmp_filename(filename));
 }
 
 static bool extract_upload_filename(const char *request, size_t request_length,
-                                   char *filename, size_t filename_capacity) {
+                                   char *filename, size_t filename_capacity,
+                                   bool raw) {
     static const char header_name[] = "X-Filename:";
     bool found_filename = false;
     size_t offset = 0;
@@ -1008,7 +1072,7 @@ static bool extract_upload_filename(const char *request, size_t request_length,
         filename[value_length] = '\0';
     }
 
-    return found_filename && upload_image_filename_is_valid(filename);
+    return found_filename && upload_image_filename_is_valid(filename, raw);
 }
 
 static void set_upload_result(const char *message) {
@@ -1021,6 +1085,16 @@ static void set_upload_filename_result(const char *prefix,
 }
 
 static bool create_upload_file(const char *filename) {
+    const char *directory = image_upload.raw ? "pic_raw" : "pic";
+    if (image_upload.raw) {
+        FRESULT result = f_mkdir("0:/pic_raw");
+        if (result != FR_OK && result != FR_EXIST) {
+            LOG_ERROR("Unable to create /pic_raw on the SD card (%d)", result);
+            set_upload_result("Unable to create /pic_raw on the SD card.");
+            return false;
+        }
+    }
+
     const char *extension = strrchr(filename, '.');
     size_t stem_length = extension ? (size_t)(extension - filename)
                                    : strlen(filename);
@@ -1043,8 +1117,8 @@ static bool create_upload_file(const char *filename) {
         }
 
         int path_length = snprintf(image_upload.path,
-                                   sizeof(image_upload.path), "0:/pic/%s",
-                                   candidate);
+                                   sizeof(image_upload.path), "0:/%s/%s",
+                                   directory, candidate);
         if (path_length < 0 ||
             (size_t)path_length >= sizeof(image_upload.path)) {
             set_upload_result("The image filename is too long.");
@@ -1060,7 +1134,7 @@ static bool create_upload_file(const char *filename) {
         }
         if (result != FR_EXIST) {
             LOG_ERROR("Unable to create uploaded image (%d)", result);
-            set_upload_result("Unable to create the image on the SD card.");
+            set_upload_result("Unable to create the upload on the SD card.");
             return false;
         }
     }
@@ -1097,22 +1171,28 @@ err_t httpd_post_begin(void *connection, const char *uri,
                        const char *http_request, u16_t http_request_length,
                        int content_length, char *response_uri,
                        u16_t response_uri_length, u8_t *post_auto_window) {
-    if (strcmp(uri, "/upload.cgi") != 0) {
+    bool raw = strcmp(uri, "/upload_raw.cgi") == 0;
+    if (!raw && strcmp(uri, "/upload.cgi") != 0) {
         return ERR_VAL;
     }
 
     set_upload_result("Upload rejected.");
     if (image_upload.active || content_length <= 0 ||
-        (uint32_t)content_length > MAX_IMAGE_UPLOAD_SIZE) {
-        set_upload_result("Choose an image no larger than 5 MiB.");
+        (uint32_t)content_length >
+            (raw ? MAX_RAW_UPLOAD_SIZE : MAX_IMAGE_UPLOAD_SIZE)) {
+        set_upload_result(raw
+                              ? "Choose an original image no larger than 25 MiB."
+                              : "Choose a converted BMP no larger than 5 MiB.");
         snprintf(response_uri, response_uri_length, "/upload.shtml");
         return ERR_VAL;
     }
 
     char filename[MAX_UPLOAD_FILENAME_LENGTH + 1];
     if (!extract_upload_filename(http_request, http_request_length, filename,
-                                 sizeof(filename))) {
-        set_upload_result("Choose a BMP with a simple filename (letters, numbers, '.', '_' or '-').");
+                                 sizeof(filename), raw)) {
+        set_upload_result(
+            raw ? "Choose an original image with a supported extension and simple filename."
+                : "Choose a BMP with a simple filename (letters, numbers, '.', '_' or '-').");
         snprintf(response_uri, response_uri_length, "/upload.shtml");
         return ERR_VAL;
     }
@@ -1120,6 +1200,7 @@ err_t httpd_post_begin(void *connection, const char *uri,
     memset(&image_upload, 0, sizeof(image_upload));
     image_upload.connection = connection;
     image_upload.expected_size = (uint32_t)content_length;
+    image_upload.raw = raw;
     FRESULT mount_result =
         mount_web_sd_card(&image_upload.card, &image_upload.mounted_here);
     if (mount_result != FR_OK) {
@@ -1205,8 +1286,12 @@ static void finish_image_upload(void) {
         success = false;
     }
     if (success) {
-        set_upload_filename_result("Saved to /pic: ", filename);
-        LOG_INFO("Saved uploaded image to /pic: %s", filename);
+        const char *directory =
+            image_upload.raw ? "/pic_raw" : "/pic";
+        set_upload_filename_result(
+            image_upload.raw ? "Saved to /pic_raw: " : "Saved to /pic: ",
+            filename);
+        LOG_INFO("Saved uploaded image to %s: %s", directory, filename);
     } else if (image_upload.active) {
         set_upload_result("Image upload failed. Check the SD card before retrying.");
     }

@@ -78,7 +78,7 @@ add_subdirectory(examples)
 add_subdirectory(lib/FatFs_SPI build)
 add_subdirectory(lib/pico_w)
 #add_subdirectory(lib/pico_w/wifi/ntp_client)
-add_subdirectory(lib/mpu6050)
+add_subdirectory(lib/mpu6050 EXCLUDE_FROM_ALL)
 
 # add a header directory
 include_directories(examples)

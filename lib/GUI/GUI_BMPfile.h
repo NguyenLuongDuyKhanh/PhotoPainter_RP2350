@@ -33,6 +33,8 @@
 #ifndef __GUI_BMPFILE_H_
 #define __GUI_BMPFILE_H_
 
+#include <stdint.h>
+
 #include "DEV_Config.h"
 
 /*Bitmap file header   14bit*/
@@ -47,8 +49,8 @@ typedef struct BMP_FILE_HEADER {
 /*Bitmap information header  40bit*/
 typedef struct BMP_INFO {
     UDOUBLE biInfoSize;      //The size of the header
-    UDOUBLE biWidth;         //The width of the image
-    UDOUBLE biHeight;        //The height of the image
+    int32_t biWidth;         //The width of the image
+    int32_t biHeight;        //The signed height; negative means top-down rows
     UWORD biPlanes;          //The number of planes in the image
     UWORD biBitCount;        //The number of bits per pixel
     UDOUBLE biCompression;   //Compression type
@@ -68,6 +70,7 @@ typedef struct RGB_QUAD {
 } __attribute__ ((packed)) BMPRGBQUAD;
 /**************************************** end ***********************************************/
 
+/* Returns 0 on success and non-zero for an invalid or unreadable BMP. */
 UBYTE GUI_ReadBmp_RGB_7Color(const char *path, UWORD Xstart, UWORD Ystart);
 
 #endif

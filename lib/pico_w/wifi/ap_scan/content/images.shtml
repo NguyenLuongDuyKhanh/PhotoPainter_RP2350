@@ -51,18 +51,72 @@
             <div class="card-header">
                 <div>
                     <h1>Upload an image</h1>
-                    <p class="description">BMP images up to 5 MiB are saved in /pic on the SD card.</p>
+                    <p class="description">Images are converted in this browser to a seven-color BMP before being saved in /pic.</p>
                 </div>
             </div>
             <form class="upload-form" id="image-upload-form"
                   action="/upload.cgi" method="post" enctype="multipart/form-data">
-                <input id="image-file" type="file" accept=".bmp,image/bmp" required>
-                <button id="upload-button" type="submit">Upload BMP</button>
+                <label class="upload-option">
+                    Image file
+                    <input id="image-file" type="file"
+                           accept=".bmp,.jpg,.jpeg,.png,.webp,.gif,.avif,image/bmp,image/jpeg,image/png,image/webp,image/gif,image/avif"
+                           required>
+                </label>
+                <label class="upload-option">
+                    Orientation
+                    <select id="image-direction">
+                        <option value="auto" selected>Automatic</option>
+                        <option value="landscape">Landscape</option>
+                        <option value="portrait">Portrait</option>
+                    </select>
+                </label>
+                <label class="upload-option">
+                    Fit
+                    <select id="image-mode">
+                        <option value="scale" selected>Fill and crop</option>
+                        <option value="cut">Fit with white padding</option>
+                    </select>
+                </label>
+                <label class="upload-option">
+                    Dithering
+                    <select id="image-dither">
+                        <option value="floyd-steinberg" selected>Floyd–Steinberg</option>
+                        <option value="none">None</option>
+                    </select>
+                </label>
+                <label class="upload-option">
+                    Brightness <output id="brightness-value" for="image-brightness">0</output>
+                    <input id="image-brightness" type="range" min="-100" max="100"
+                           step="1" value="0">
+                </label>
+                <label class="upload-option">
+                    Contrast <output id="contrast-value" for="image-contrast">0</output>
+                    <input id="image-contrast" type="range" min="-100" max="100"
+                           step="1" value="0">
+                </label>
+                <label class="upload-option">
+                    Saturation <output id="saturation-value" for="image-saturation">100%</output>
+                    <input id="image-saturation" type="range" min="0" max="200"
+                           step="1" value="100">
+                </label>
+                <label class="upload-option checkbox-option">
+                    <input id="image-serpentine" type="checkbox">
+                    Serpentine Floyd–Steinberg
+                </label>
+                <button id="upload-button" type="submit" disabled>Convert and upload</button>
             </form>
+            <p class="description">The N-color.act palette is loaded from /tools/E-PAPER-ACT on the SD card. Choose a file up to 25 MiB and 25 megapixels. The validated BMP is saved to /pic, and the original is saved to /pic_raw.</p>
+            <p class="palette-status" id="palette-status" role="status">Loading N-color.act from the SD card...</p>
+            <div class="conversion-preview" id="conversion-preview" hidden>
+                <h2>Converted preview</h2>
+                <canvas id="converted-image-preview" aria-label="Converted seven-color image preview"></canvas>
+                <p class="preview-status" id="conversion-preview-status" role="status"></p>
+            </div>
             <p class="upload-status" id="upload-status" role="status"><!--#upload_result--></p>
         </section>
         <footer class="footer">PhotoPainter &middot; Local Wi-Fi setup</footer>
     </main>
+    <script src="/assets/image_converter.js" defer></script>
     <script src="/assets/app.js" defer></script>
 </body>
 </html>
