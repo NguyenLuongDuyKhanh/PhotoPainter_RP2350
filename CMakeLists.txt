@@ -2,6 +2,15 @@ cmake_minimum_required(VERSION 3.12)
 include(pico_sdk_import.cmake)
 project(Pico_ePaper_73)
 
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/firmware.json")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/firmware.json" FIRMWARE_JSON)
+string(JSON FIRMWARE_VERSION GET "${FIRMWARE_JSON}" "version")
+if(NOT FIRMWARE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR "Invalid firmware version '${FIRMWARE_VERSION}' in firmware.json")
+endif()
+add_compile_definitions(FIRMWARE_VERSION="${FIRMWARE_VERSION}")
+
 include(FetchContent)
 if(POLICY CMP0169)
     cmake_policy(SET CMP0169 OLD)

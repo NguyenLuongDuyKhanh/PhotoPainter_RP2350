@@ -101,6 +101,8 @@ int main(void)
     if (log_start() != 0) {
         LOG_ERROR("SD card logging is unavailable");
     }
+    printf("Firmware version: %s\n", FIRMWARE_VERSION);
+    LOG_INFO("Firmware version: %s", FIRMWARE_VERSION);
     LOG_INFO("Init...");
 
     char selected_ssid[33];

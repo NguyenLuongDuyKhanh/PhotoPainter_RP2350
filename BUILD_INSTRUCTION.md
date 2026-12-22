@@ -3,6 +3,10 @@
 Configure the project with CMake and select the logging verbosity using
 `LOG_LEVEL`. The level includes all more severe levels:
 
+The firmware version is defined once in [`firmware.json`](./firmware.json).
+CMake reads the `version` field when configuring and compiles it into the
+firmware, so the startup console and SD log report the same value.
+
 - `ERROR`: errors only
 - `INFO`: errors and informational messages
 - `DEBUG`: errors, informational messages, and debug messages
