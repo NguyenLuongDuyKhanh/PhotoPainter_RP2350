@@ -50,6 +50,17 @@ The SDK is imported via `pico_sdk_import.cmake`. Its location is determined by t
 
 Do not edit generated files. The Pico SDK HTTP content generator produces `build/lib/pico_w/wifi/ap_scan/generated/pico_fsdata.inc` from the web content sources in `lib/pico_w/wifi/ap_scan/content/`. Edit the source files and rebuild; the generated file is recreated automatically.
 
+### lwIP and mDNS configuration
+
+lwIP options for the `epd` target are split across two files:
+
+- `lib/pico_w/wifi/access_point/lwipopts.h` — included by all translation units that include a lwIP header. Sets httpd options (`LWIP_HTTPD_CGI`, `LWIP_HTTPD_SSI`, etc.) and mDNS prerequisites (`LWIP_MDNS_RESPONDER`, `LWIP_IGMP`, `LWIP_NUM_NETIF_CLIENT_DATA`).
+- `CMakeLists.txt` — `target_compile_definitions(epd PRIVATE LWIP_MDNS_RESPONDER=1 LWIP_IGMP=1 LWIP_NUM_NETIF_CLIENT_DATA=1)` propagates these defines to all sources compiled into `epd`, including the lwIP mDNS source files pulled in by `pico_lwip_mdns`.
+
+If you add a new lwIP feature that requires a compile-time option, set it in both places: `lwipopts.h` for header visibility and `CMakeLists.txt` for source-file compilation. Setting it only in `lwipopts.h` will not reach lwIP's own `.c` files unless CMake is re-run after the header change. Setting it only in `CMakeLists.txt` avoids that problem but may leave headers without the guard if another translation unit includes them before `lwipopts.h` is processed.
+
+The `pico_lwip_mdns` library is linked via `picow_ap_scan`'s `target_link_libraries(INTERFACE pico_lwip_mdns)` in `lib/pico_w/wifi/ap_scan/CMakeLists.txt`. After adding or removing a lwIP library there, re-run `cmake -S . -B build …` before rebuilding; CMake does not detect the change automatically in all environments.
+
 ### Local configuration
 
 Do not stage personal build paths, credentials, or port settings. If a local CMake preset or override file is needed, use an ignored file such as `CMakeUserPresets.json` and document it in a comment, not in the shared `CMakeLists.txt`.

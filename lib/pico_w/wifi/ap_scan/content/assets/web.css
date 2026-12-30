@@ -193,3 +193,153 @@ code { color: #858e97; font-family: ui-monospace, SFMono-Regular, Menlo, monospa
     .file-item { align-items: flex-start; flex-direction: column; }
     .file-actions { flex-wrap: wrap; }
 }
+
+/* ── Signal icon ─────────────────────────────────────────────────── */
+.signal-icon { width: 20px; height: 20px; flex: 0 0 auto; stroke-width: 1.8px; color: var(--text); }
+
+/* ── Network list updated layout ─────────────────────────────────── */
+.network {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+}
+.network-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; }
+.btn-join, .btn-connect, .btn-forget {
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 6px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 650;
+    cursor: pointer;
+}
+.btn-join, .btn-connect { background: var(--green); color: #fff; }
+.btn-join:hover, .btn-connect:hover { background: var(--green-dark); }
+.btn-join:focus-visible, .btn-connect:focus-visible { outline: 2px solid var(--green-dark); outline-offset: 2px; }
+.btn-forget { background: #f2f4f6; color: var(--muted); border: 1px solid var(--line); }
+.btn-forget:hover { background: #e8ebee; color: var(--text); }
+.btn-forget:focus-visible { outline: 2px solid var(--green-dark); outline-offset: 2px; }
+.saved { flex: 0 0 auto; padding: 3px 9px; border-radius: 20px; background: #eaf4ef; color: var(--green-dark); font-size: 11px; font-weight: 650; }
+
+/* ── Password overlay ────────────────────────────────────────────── */
+.overlay {
+    position: fixed;
+    inset: 0;
+    background: #202a3580;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    padding: 16px;
+}
+.overlay[hidden] { display: none; }
+.overlay-card {
+    width: min(100%, 400px);
+    padding: 24px;
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: 0 8px 32px #202a3530;
+}
+.overlay-title { margin: 0 0 4px; font-size: 18px; font-weight: 700; }
+.overlay-desc { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+.overlay-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 20px; color: var(--muted); font-size: 13px; }
+.overlay-field label { font-weight: 600; }
+.password-wrap { position: relative; display: flex; }
+.password-wrap input {
+    flex: 1;
+    padding: 9px 40px 9px 10px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--text);
+    font: inherit;
+    font-size: 15px;
+}
+.password-wrap input:focus { outline: 2px solid var(--green-dark); outline-offset: 0; }
+#toggle-pw {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 4px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+}
+#toggle-pw svg { width: 18px; height: 18px; }
+#toggle-pw:hover { color: var(--text); }
+.overlay-actions { display: flex; gap: 10px; justify-content: flex-end; }
+.btn-primary {
+    padding: 9px 16px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--green);
+    color: #fff;
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+}
+.btn-primary:hover { background: var(--green-dark); }
+.btn-primary:focus-visible { outline: 2px solid var(--green-dark); outline-offset: 2px; }
+.btn-secondary {
+    padding: 9px 16px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+}
+.btn-secondary:hover { background: #f2f4f6; }
+.btn-secondary:focus-visible { outline: 2px solid var(--green-dark); outline-offset: 2px; }
+
+/* ── Toast notification ──────────────────────────────────────────── */
+.toast {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: min(calc(100% - 32px), 440px);
+    padding: 12px 16px;
+    border-radius: 8px;
+    background: #202a35;
+    color: #fff;
+    font-size: 14px;
+    box-shadow: 0 4px 20px #202a3540;
+    z-index: 200;
+    animation: toast-in .18s ease;
+}
+.toast[hidden] { display: none; }
+.toast.toast-ok { background: var(--green-dark); }
+.toast.toast-warn { background: #9a6700; }
+.toast.toast-err { background: #a63535; }
+#toast-close {
+    flex: 0 0 auto;
+    padding: 2px 6px;
+    border: 0;
+    border-radius: 4px;
+    background: #ffffff28;
+    color: inherit;
+    font: inherit;
+    font-size: 16px;
+    cursor: pointer;
+    line-height: 1;
+}
+#toast-close:hover { background: #ffffff44; }
+@keyframes toast-in { from { opacity: 0; transform: translateX(-50%) translateY(8px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }
+
+@media (max-width: 620px) {
+    .network { flex-wrap: wrap; }
+    .network-actions { flex-wrap: wrap; }
+    .overlay-card { padding: 18px 16px; }
+}

@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>PhotoPainter Wi-Fi scan</title>
+    <title>PhotoPainter Wi-Fi</title>
     <link rel="stylesheet" href="/assets/web.css">
 </head>
 <body>
@@ -31,7 +31,7 @@
             <div class="card-header">
                 <div>
                     <h1>Nearby Wi-Fi networks</h1>
-                    <p class="description">Access points detected near your device.</p>
+                    <p class="description">Tap a network to connect.</p>
                 </div>
                 <span class="live"><span class="live-dot"></span>Live</span>
             </div>
@@ -43,6 +43,43 @@
         </section>
         <footer class="footer">PhotoPainter &middot; Local Wi-Fi setup</footer>
     </main>
+    <!-- Hidden SSI status for JS polling -->
+    <script id="wifi-status-data" type="application/json"><!--#wifi_status--></script>
+
+    <!-- Password entry overlay -->
+    <div id="join-overlay" class="overlay" hidden>
+        <div class="overlay-card" role="dialog" aria-modal="true" aria-labelledby="join-title">
+            <h2 id="join-title" class="overlay-title">Join <span id="join-ssid-label"></span></h2>
+            <p class="overlay-desc" id="join-open-note" hidden>This is an open network; no password is needed.</p>
+            <form id="join-form" autocomplete="off">
+                <div class="overlay-field" id="join-password-field">
+                    <label for="join-password-input">Password</label>
+                    <div class="password-wrap">
+                        <input id="join-password-input" type="password" name="password"
+                               autocomplete="new-password" spellcheck="false"
+                               placeholder="Wi-Fi password" maxlength="64">
+                        <button type="button" id="toggle-pw" aria-label="Show password">
+                            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M1 10s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/>
+                                <circle cx="10" cy="10" r="3"/>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="overlay-actions">
+                    <button type="button" id="join-cancel" class="btn-secondary">Cancel</button>
+                    <button type="submit" id="join-submit" class="btn-primary">Join</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Toast notification -->
+    <div id="toast" class="toast" role="alert" aria-live="assertive" hidden>
+        <span id="toast-message"></span>
+        <button type="button" id="toast-close" aria-label="Dismiss">&times;</button>
+    </div>
+
     <script src="/assets/app.js" defer></script>
 </body>
 </html>

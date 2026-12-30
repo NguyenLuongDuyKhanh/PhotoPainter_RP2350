@@ -28,6 +28,26 @@ specific language governing permissions and limitations under the License.
  * limitations under the License.
  */
 
+/**
+ * @file crc.c
+ * @brief CRC-7 and CRC-16/CCITT lookup-table implementations.
+ *
+ * @details
+ * Both functions process one byte at a time using a pre-computed 256-entry
+ * table, giving O(n) time with minimal per-byte work.
+ *
+ * CRC-7  table: 128-entry (7-bit), polynomial x^7 + x^3 + 1 (0x09).
+ * CRC-16 table: 256-entry (16-bit), polynomial x^16 + x^12 + x^5 + 1 (0x1021,
+ *               also known as CRC-CCITT), initial value 0x0000.
+ *
+ * These match the requirements of the SD SPI specification:
+ * - Every 6-byte command packet ends with a CRC-7 byte (bits 7:1 = CRC, bit 0 = 1).
+ * - Every 512-byte data block ends with a 2-byte CRC-16 (big-endian).
+ *
+ * @note All functions are pure (no global state modified) and safe to call
+ *       from any context, including interrupts.
+ */
+
 #include "crc.h"
 
 static const char m_Crc7Table[] = {0x00, 0x09, 0x12, 0x1B, 0x24, 0x2D, 0x36,

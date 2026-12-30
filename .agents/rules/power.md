@@ -18,7 +18,7 @@ The AON start flag is stored as persistent data so a previously synchronized tim
 
 ### PCF85063 RTC
 
-The PCF85063 external RTC (`lib/RTC/waveshare_PCF85063.c`) is initialized at startup and used for alarm-driven wake in `rtcRunAlarm()`. The SD-card logger uses the cached NTP epoch instead of reading the PCF85063 directly; reading the RTC for logging timestamps has been superseded by the NTP cache in `cached.json`.
+The PCF85063 external RTC (`lib/RTC/waveshare_PCF85063.c`) is initialized at startup and used for alarm-driven wake in `rtcRunAlarm()`. The SD-card logger uses the cached NTP epoch from `configuration.json` (via `config_get_ntp_epoch()`) instead of reading the PCF85063 directly.
 
 The RTC alarm is set in `run_display()` via `rtcRunAlarm(Time, alarmTime)`. The alarm flag is cleared with `PCF85063_clear_alarm_flag()` before resetting the alarm. Clear the flag before setting a new alarm to prevent an immediate re-trigger.
 

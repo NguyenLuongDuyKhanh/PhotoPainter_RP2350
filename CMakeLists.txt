@@ -78,7 +78,7 @@ add_subdirectory(lib/Config)
 add_subdirectory(lib/e-Paper)
 add_subdirectory(lib/RTC)
 add_library(Logger lib/Logger/log.c)
-target_include_directories(Logger PUBLIC lib/Logger)
+target_include_directories(Logger PUBLIC lib/Logger lib)
 target_link_libraries(Logger PUBLIC FatFs_SPI)
 add_subdirectory(lib/Fonts)
 add_subdirectory(lib/GUI)
@@ -109,6 +109,7 @@ main.c
 lib/json_sample.cpp
 )
 target_include_directories(epd PRIVATE lib)
+target_compile_definitions(epd PRIVATE LWIP_MDNS_RESPONDER=1 MDNS_MAX_SERVICES=1 LWIP_IGMP=1 LWIP_NUM_NETIF_CLIENT_DATA=1)
 set_source_files_properties(lib/json_sample.cpp PROPERTIES
     COMPILE_DEFINITIONS JSON_NOEXCEPTION)
 

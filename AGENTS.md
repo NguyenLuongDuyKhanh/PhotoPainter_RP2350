@@ -15,11 +15,14 @@ Use the table below to find guidance for the decisions being changed.
 | Decision being changed | Relevant guidance |
 | --- | --- |
 | CMake configuration, build flags, or dependencies | [environment.md](.agents/rules/environment.md) |
+| lwIP options or mDNS configuration | [environment.md](.agents/rules/environment.md#lwip-and-mdns-configuration) |
 | Hardware pin assignments, SPI/I2C bus sharing, or power control | [hardware.md](.agents/rules/hardware.md) |
 | Memory allocation, stack sizing, or buffer lifetimes | [hardware.md](.agents/rules/hardware.md#memory-and-resource-constraints) |
 | e-Paper driver, display timing, or DMA transfer | [display.md](.agents/rules/display.md) |
 | SD card, BMP file format, or image file management | [storage.md](.agents/rules/storage.md) |
+| configuration.json schema, Wi-Fi credentials, or NTP epoch cache | [storage.md](.agents/rules/storage.md#configurationjson) |
 | Wi-Fi, NTP, access point, or web dashboard | [networking.md](.agents/rules/networking.md) |
+| Join/forget flow, mDNS hostname, or signal icons | [networking.md](.agents/rules/networking.md#wi-fi-scan-page--joining-a-new-network) |
 | OTA update flow, partition table, or firmware versioning | [ota.md](.agents/rules/ota.md) |
 | RTC, AON timer, or low-power cycle | [power.md](.agents/rules/power.md) |
 | C coding conventions, logging, or error handling | [coding-standards.md](.agents/rules/coding-standards.md) |

@@ -10,6 +10,11 @@
 
 #include "lwip/apps/fs.h"
 #include "lwip/apps/httpd.h"
+#ifndef LWIP_MDNS_RESPONDER
+#define LWIP_MDNS_RESPONDER 1
+#endif
+#include "lwip/apps/mdns.h"
+#include "lwip/dns.h"
 #include "lwip/ip4_addr.h"
 #include "lwip/init.h"
 #include "lwip/netif.h"
@@ -43,6 +48,15 @@ typedef enum {
     CONNECTION_STATUS_CONNECTING,
     CONNECTION_STATUS_FAILED
 } connection_status_t;
+
+typedef enum {
+    JOIN_STATUS_IDLE,
+    JOIN_STATUS_CONNECTING,
+    JOIN_STATUS_WRONG_PASSWORD,
+    JOIN_STATUS_NO_INTERNET,
+    JOIN_STATUS_CONNECTED,
+    JOIN_STATUS_ERROR
+} join_status_t;
 
 typedef struct {
     uint8_t bssid[6];
@@ -98,13 +112,28 @@ static char file_action_result[128] = "Files in the SD-card /pic folder.";
 static char ap_ssid[33] = AP_SSID;
 static char ap_ip[IP4ADDR_STRLEN_MAX] = "192.168.4.1";
 
+static bool join_requested;
+static char join_ssid[33];
+static char join_password[65];
+static volatile join_status_t join_status;
+static char join_status_message[256];
+static bool forget_requested;
+static char forget_ssid[33];
+static volatile bool ap_should_stop;
+
 static const char *ssi_tags[] = {
     "networks", "connection", "upload_result", "ap_ssid", "ap_ip", "files",
-    "action"};
+    "action", "wifi_status"};
 
 static const char *connect_cgi_handler(int index, int parameter_count,
                                        char *parameter_names[],
                                        char *parameter_values[]);
+static const char *join_cgi_handler(int index, int parameter_count,
+                                    char *parameter_names[],
+                                    char *parameter_values[]);
+static const char *forget_cgi_handler(int index, int parameter_count,
+                                      char *parameter_names[],
+                                      char *parameter_values[]);
 static const char *wifi_page_cgi_handler(int index, int parameter_count,
                                          char *parameter_names[],
                                          char *parameter_values[]);
@@ -125,6 +154,8 @@ static bool build_pic_file_list(void);
 
 static tCGI cgi_handlers[] = {
     {"/connect.cgi", connect_cgi_handler},
+    {"/join.cgi", join_cgi_handler},
+    {"/forget.cgi", forget_cgi_handler},
     {"/wifi", wifi_page_cgi_handler},
     {"/images", images_page_cgi_handler},
     {"/delete_image.cgi", delete_image_cgi_handler}
@@ -178,6 +209,80 @@ static void append_escaped_html(char *buffer, size_t capacity, size_t *length,
                 break;
         }
     }
+}
+
+/* Percent-decode a CGI parameter value in-place.  '+' is treated as space.
+   Returns the new length. */
+static size_t url_decode(char *s)
+{
+    char *read = s, *write = s;
+    while (*read) {
+        if (*read == '+') {
+            *write++ = ' ';
+            ++read;
+        } else if (*read == '%' && read[1] && read[2]) {
+            char hi = read[1], lo = read[2];
+            if (hi >= '0' && hi <= '9') hi = (char)(hi - '0');
+            else if (hi >= 'A' && hi <= 'F') hi = (char)(hi - 'A' + 10);
+            else if (hi >= 'a' && hi <= 'f') hi = (char)(hi - 'a' + 10);
+            else { *write++ = *read++; continue; }
+            if (lo >= '0' && lo <= '9') lo = (char)(lo - '0');
+            else if (lo >= 'A' && lo <= 'F') lo = (char)(lo - 'A' + 10);
+            else if (lo >= 'a' && lo <= 'f') lo = (char)(lo - 'a' + 10);
+            else { *write++ = *read++; continue; }
+            *write++ = (char)((hi << 4) | lo);
+            read += 3;
+        } else {
+            *write++ = *read++;
+        }
+    }
+    *write = '\0';
+    return (size_t)(write - s);
+}
+
+/* Signal strength (RSSI dBm) → 0–4 bars. */
+static int rssi_to_bars(int16_t rssi)
+{
+    if (rssi >= -55) return 4;
+    if (rssi >= -65) return 3;
+    if (rssi >= -75) return 2;
+    if (rssi >= -85) return 1;
+    return 0;
+}
+
+/* Append an inline SVG Wi-Fi icon (4-arc style, bars 0–4 filled). */
+static void append_signal_icon(int bars)
+{
+    /*
+     * Four concentric arcs: outermost = bar 4, innermost = bar 1.
+     * Filled arcs are --text colour; empty arcs are --line colour.
+     * A circle dot at the bottom is always filled when bars >= 1.
+     */
+    append_text(pending_results, sizeof(pending_results),
+                &pending_results_length,
+                "<svg class=\"signal-icon\" viewBox=\"0 0 20 20\" fill=\"none\" "
+                "stroke-linecap=\"round\" aria-hidden=\"true\">"
+                /* arc 4 (outermost) */
+                "<path stroke=\"%s\" d=\"M2.5 8.5a11 11 0 0 1 15 0\"/>",
+                bars >= 4 ? "currentColor" : "var(--line)");
+    /* arc 3 */
+    append_text(pending_results, sizeof(pending_results),
+                &pending_results_length,
+                "<path stroke=\"%s\" d=\"M5 11a7.5 7.5 0 0 1 10 0\"/>",
+                bars >= 3 ? "currentColor" : "var(--line)");
+    /* arc 2 */
+    append_text(pending_results, sizeof(pending_results),
+                &pending_results_length,
+                "<path stroke=\"%s\" d=\"M7.5 13.5a4 4 0 0 1 5 0\"/>",
+                bars >= 2 ? "currentColor" : "var(--line)");
+    /* arc 1 (innermost) */
+    append_text(pending_results, sizeof(pending_results),
+                &pending_results_length,
+                "<path stroke=\"%s\" d=\"M9.5 16a1.5 1.5 0 0 1 1 0\"/>",
+                bars >= 1 ? "currentColor" : "var(--line)");
+    append_text(pending_results, sizeof(pending_results),
+                &pending_results_length,
+                "</svg>");
 }
 
 static FRESULT mount_web_sd_card(sd_card_t **card, bool *mounted_here) {
@@ -424,9 +529,16 @@ static void finish_scan(void) {
         bool is_saved = saved_wifi_find_by_ssid(
                             entry->ssid, entry->ssid_length,
                             &saved_credential_index) == 1;
+        int bars = rssi_to_bars(entry->rssi);
+
         append_text(pending_results, sizeof(pending_results),
                     &pending_results_length,
-                    "<li class=\"network\"><div class=\"network-heading\"><strong class=\"ssid\">");
+                    "<li class=\"network\">"
+                    "<div class=\"network-heading\">");
+        append_signal_icon(bars);
+        append_text(pending_results, sizeof(pending_results),
+                    &pending_results_length,
+                    "<strong class=\"ssid\">");
         if (entry->ssid_length) {
             append_escaped_ssid(entry->ssid, entry->ssid_length);
         } else {
@@ -439,22 +551,57 @@ static void finish_scan(void) {
             append_text(pending_results, sizeof(pending_results),
                         &pending_results_length,
                         " <span class=\"saved\">Saved</span>");
+        }
+        append_text(pending_results, sizeof(pending_results),
+                    &pending_results_length, "</div>");
+
+        /* Right-side detail + action area */
+        append_text(pending_results, sizeof(pending_results),
+                    &pending_results_length,
+                    "<div class=\"network-details\">"
+                    "<span>Channel %u</span>"
+                    "<span class=\"security\">%s</span>"
+                    "</div>",
+                    entry->channel,
+                    entry->auth_mode == CYW43_AUTH_OPEN ? "Open" : "Secured");
+
+        /* Action buttons */
+        append_text(pending_results, sizeof(pending_results),
+                    &pending_results_length,
+                    "<div class=\"network-actions\">");
+        if (is_saved) {
+            /* Connect using stored credentials */
             append_text(pending_results, sizeof(pending_results),
                         &pending_results_length,
                         "<form class=\"connect-form\" action=\"/connect.cgi\" method=\"get\">"
                         "<input type=\"hidden\" name=\"network\" value=\"%u\">"
-                        "<button type=\"submit\">Connect</button></form>",
+                        "<button type=\"submit\" class=\"btn-connect\">Connect</button>"
+                        "</form>",
                         (unsigned int)saved_credential_index);
+            /* Forget button */
+            append_text(pending_results, sizeof(pending_results),
+                        &pending_results_length,
+                        "<button class=\"btn-forget\" type=\"button\" "
+                        "data-ssid=\"");
+            append_escaped_ssid(entry->ssid, entry->ssid_length);
+            append_text(pending_results, sizeof(pending_results),
+                        &pending_results_length,
+                        "\">Forget</button>");
+        } else if (entry->ssid_length > 0) {
+            /* Join with password prompt — open inline form via JS */
+            append_text(pending_results, sizeof(pending_results),
+                        &pending_results_length,
+                        "<button class=\"btn-join\" type=\"button\" "
+                        "data-ssid=\"");
+            append_escaped_ssid(entry->ssid, entry->ssid_length);
+            append_text(pending_results, sizeof(pending_results),
+                        &pending_results_length,
+                        "\" data-open=\"%s\">Join</button>",
+                        entry->auth_mode == CYW43_AUTH_OPEN ? "open" : "secured");
         }
         append_text(pending_results, sizeof(pending_results),
                     &pending_results_length,
-                    "</div><div class=\"network-details\"><span class=\"signal\">%d dBm</span>"
-                    "<span>Channel %u</span><span class=\"security\">%s</span><code>"
-                    "%02x:%02x:%02x:%02x:%02x:%02x</code></div></li>\n",
-                    entry->rssi, entry->channel,
-                    entry->auth_mode == CYW43_AUTH_OPEN ? "Open" : "Secured",
-                    entry->bssid[0], entry->bssid[1], entry->bssid[2],
-                    entry->bssid[3], entry->bssid[4], entry->bssid[5]);
+                    "</div></li>\n");
     }
 
     if (omitted_result_count > 0) {
@@ -606,6 +753,30 @@ static u16_t ssi_handler(int index, char *insert, int insert_length
         return (u16_t)written;
     }
 
+    if (index == 7) {
+        /* JSON: {"status":"idle"|"connecting"|"wrong_password"|"no_internet"|"connected"|"error",
+                  "message":"..."} */
+        const char *status_str;
+        switch (join_status) {
+            case JOIN_STATUS_CONNECTING:    status_str = "connecting";     break;
+            case JOIN_STATUS_WRONG_PASSWORD:status_str = "wrong_password"; break;
+            case JOIN_STATUS_NO_INTERNET:   status_str = "no_internet";    break;
+            case JOIN_STATUS_CONNECTED:     status_str = "connected";      break;
+            case JOIN_STATUS_ERROR:         status_str = "error";          break;
+            default:                        status_str = "idle";           break;
+        }
+        int written = snprintf(insert, (size_t)insert_length,
+                               "{\"status\":\"%s\",\"message\":\"%s\"}",
+                               status_str, join_status_message);
+        if (written < 0) {
+            return 0;
+        }
+        if (written >= insert_length) {
+            return (u16_t)(insert_length - 1);
+        }
+        return (u16_t)written;
+    }
+
     if (index != 0 && index != 5) {
         return 0;
     }
@@ -686,6 +857,99 @@ static const char *connect_cgi_handler(int index, int parameter_count,
         connection_status = CONNECTION_STATUS_CONNECTING;
     }
     return "/index.shtml";
+}
+
+static const char *join_cgi_handler(int index, int parameter_count,
+                                    char *parameter_names[],
+                                    char *parameter_values[]) {
+    (void)index;
+
+    char ssid[33] = {0};
+    char password[65] = {0};
+    bool found_ssid = false;
+    bool found_password = false;
+    bool valid = true;
+
+    for (int i = 0; i < parameter_count && valid; ++i) {
+        if (!parameter_names[i]) {
+            continue;
+        }
+        if (strcmp(parameter_names[i], "ssid") == 0) {
+            if (found_ssid || parameter_values[i] == NULL) {
+                valid = false; break;
+            }
+            found_ssid = true;
+            size_t len = strlen(parameter_values[i]);
+            if (len >= sizeof(ssid)) { valid = false; break; }
+            memcpy(ssid, parameter_values[i], len + 1);
+            url_decode(ssid);
+            if (ssid[0] == '\0') { valid = false; break; }
+        } else if (strcmp(parameter_names[i], "password") == 0) {
+            if (found_password || parameter_values[i] == NULL) {
+                valid = false; break;
+            }
+            found_password = true;
+            size_t len = strlen(parameter_values[i]);
+            if (len >= sizeof(password)) { valid = false; break; }
+            memcpy(password, parameter_values[i], len + 1);
+            url_decode(password);
+        }
+    }
+
+    if (!valid || !found_ssid) {
+        join_status = JOIN_STATUS_ERROR;
+        snprintf(join_status_message, sizeof(join_status_message),
+                 "Invalid request parameters.");
+        return "/wifi.shtml";
+    }
+
+    /* For open networks (no password), still allow empty password. */
+    if (!join_requested) {
+        memcpy(join_ssid, ssid, sizeof(join_ssid));
+        memcpy(join_password, password, sizeof(join_password));
+        join_requested = true;
+        join_status = JOIN_STATUS_CONNECTING;
+        snprintf(join_status_message, sizeof(join_status_message),
+                 "Connecting to %s\u2026", ssid);
+    }
+    return "/wifi.shtml";
+}
+
+static const char *forget_cgi_handler(int index, int parameter_count,
+                                      char *parameter_names[],
+                                      char *parameter_values[]) {
+    (void)index;
+
+    char ssid[33] = {0};
+    bool found_ssid = false;
+    bool valid = true;
+
+    for (int i = 0; i < parameter_count && valid; ++i) {
+        if (!parameter_names[i]) {
+            continue;
+        }
+        if (strcmp(parameter_names[i], "ssid") == 0) {
+            if (found_ssid || parameter_values[i] == NULL) {
+                valid = false; break;
+            }
+            found_ssid = true;
+            size_t len = strlen(parameter_values[i]);
+            if (len >= sizeof(ssid)) { valid = false; break; }
+            memcpy(ssid, parameter_values[i], len + 1);
+            url_decode(ssid);
+            if (ssid[0] == '\0') { valid = false; break; }
+        }
+    }
+
+    if (!valid || !found_ssid) {
+        return "/wifi.shtml";
+    }
+
+    if (!forget_requested) {
+        memcpy(forget_ssid, ssid, sizeof(forget_ssid));
+        forget_requested = true;
+    }
+    return "/wifi.shtml";
 }
 
 static const char *wifi_page_cgi_handler(int index, int parameter_count,
@@ -1363,11 +1627,131 @@ static bool connect_saved_network(size_t credential_index, char *ssid,
     return true;
 }
 
+/* DNS lookup result callback for internet check. */
+static volatile int dns_check_result; /* 0=pending, 1=ok, -1=failed */
+
+static void internet_check_dns_cb(const char *name, const ip_addr_t *addr,
+                                   void *arg) {
+    (void)name;
+    (void)arg;
+    dns_check_result = addr ? 1 : -1;
+}
+
+static bool check_internet(void) {
+    dns_check_result = 0;
+    ip_addr_t addr;
+    cyw43_arch_lwip_begin();
+    err_t err = dns_gethostbyname("connectivity.gstatic.com",
+                                  &addr, internet_check_dns_cb, NULL);
+    cyw43_arch_lwip_end();
+
+    if (err == ERR_OK) {
+        return true; /* already cached */
+    }
+    if (err != ERR_INPROGRESS) {
+        return false;
+    }
+
+    /* Wait up to 8 seconds for DNS reply. */
+    absolute_time_t deadline = make_timeout_time_ms(8000);
+    while (dns_check_result == 0 &&
+           absolute_time_diff_us(get_absolute_time(), deadline) > 0) {
+        cyw43_arch_poll();
+        sleep_ms(50);
+    }
+    return dns_check_result == 1;
+}
+
+/* Register mDNS hostname "photopainter" so other devices can reach the
+   web app at http://photopainter.local/ after the AP has been torn down. */
+static void start_mdns(void) {
+    mdns_resp_init();
+    struct netif *sta = &cyw43_state.netif[CYW43_ITF_STA];
+    if (mdns_resp_add_netif(sta, "photopainter") == ERR_OK) {
+        mdns_resp_add_service(sta, "PhotoPainter", "_http",
+                              DNSSD_PROTO_TCP, 80, NULL, NULL);
+        LOG_INFO("mDNS: photopainter.local registered");
+    } else {
+        LOG_ERROR("mDNS: failed to register photopainter.local");
+    }
+}
+
+/* Handle a new join request submitted through the web UI.
+   Runs in the serve_scan_page poll loop after the CGI handler sets
+   join_requested.  Returns true when the connection succeeded (and the AP
+   loop should stop), false when it failed but the AP should stay up. */
+static bool handle_join_request(char *selected_ssid, size_t ssid_capacity,
+                                char *selected_password,
+                                size_t password_capacity) {
+    char ssid[33];
+    char password[65];
+    snprintf(ssid, sizeof(ssid), "%s", join_ssid);
+    snprintf(password, sizeof(password), "%s", join_password);
+
+    LOG_INFO("Joining Wi-Fi network: %s", ssid);
+    cyw43_arch_enable_sta_mode();
+    netif_set_default(&cyw43_state.netif[CYW43_ITF_STA]);
+
+    uint32_t auth = strlen(password) > 0
+                    ? CYW43_AUTH_WPA2_AES_PSK
+                    : CYW43_AUTH_OPEN;
+    int error = cyw43_arch_wifi_connect_timeout_ms(ssid, password, auth, 15000);
+
+    if (error != 0) {
+        LOG_ERROR("Join failed (error %d) — wrong password or unreachable", error);
+        cyw43_arch_disable_sta_mode();
+        netif_set_default(&cyw43_state.netif[CYW43_ITF_AP]);
+        join_status = JOIN_STATUS_WRONG_PASSWORD;
+        snprintf(join_status_message, sizeof(join_status_message),
+                 "Could not connect to %s. Check the password and try again.", ssid);
+        join_requested = false;
+        return false;
+    }
+
+    LOG_INFO("Associated with %s; checking internet…", ssid);
+    bool internet = check_internet();
+
+    /* Persist the credential regardless of internet result. */
+    if (config_save_wifi(ssid, password) != 0) {
+        LOG_ERROR("Failed to save Wi-Fi credential for %s", ssid);
+    }
+
+    /* Copy out for the caller (main.c ntp flow). */
+    snprintf(selected_ssid, ssid_capacity, "%s", ssid);
+    snprintf(selected_password, password_capacity, "%s", password);
+
+    if (internet) {
+        join_status = JOIN_STATUS_CONNECTED;
+        snprintf(join_status_message, sizeof(join_status_message),
+                 "Connected to %s with internet access.", ssid);
+        LOG_INFO("Connected to %s with internet", ssid);
+    } else {
+        join_status = JOIN_STATUS_NO_INTERNET;
+        snprintf(join_status_message, sizeof(join_status_message),
+                 "Connected to %s, but no internet detected. "
+                 "The device is now on your local network.", ssid);
+        LOG_INFO("Connected to %s — no internet", ssid);
+    }
+
+    start_mdns();
+    ap_should_stop = true;
+    join_requested = false;
+
+    /* Give the browser a moment to receive the status before the AP dies. */
+    absolute_time_t pause = make_timeout_time_ms(2000);
+    while (absolute_time_diff_us(get_absolute_time(), pause) > 0) {
+        cyw43_arch_poll();
+        sleep_ms(50);
+    }
+
+    return true;
+}
+
 static bool serve_scan_page(char *selected_ssid, size_t ssid_capacity,
                             char *selected_password,
                             size_t password_capacity) {
-    if (ensure_saved_wifi_file() != 0) {
-        LOG_ERROR("Unable to create or validate save_wifi.json; continuing with Wi-Fi scan page");
+    if (config_init() != 0) {
+        LOG_ERROR("Unable to load configuration.json; continuing with Wi-Fi scan page");
     }
 
     cyw43_arch_lwip_begin();
@@ -1387,6 +1771,33 @@ static bool serve_scan_page(char *selected_ssid, size_t ssid_capacity,
     LOG_INFO("Client connected; open http://192.168.4.1/ for Wi-Fi scan results");
     while (true) {
         cyw43_arch_poll();
+
+        /* Handle "forget" requests (remove credential from config). */
+        if (forget_requested) {
+            forget_requested = false;
+            int result = config_forget_wifi(forget_ssid);
+            if (result == 0) {
+                LOG_INFO("Forgot Wi-Fi credential for: %s", forget_ssid);
+            } else if (result == 1) {
+                LOG_INFO("No saved credential found for: %s", forget_ssid);
+            } else {
+                LOG_ERROR("Failed to remove credential for: %s", forget_ssid);
+            }
+        }
+
+        /* Handle "join" requests (new SSID + password from browser). */
+        if (join_requested &&
+            (!scan_started || !cyw43_wifi_scan_active(&cyw43_state))) {
+            if (scan_started) {
+                finish_scan();
+            }
+            if (handle_join_request(selected_ssid, ssid_capacity,
+                                    selected_password, password_capacity)) {
+                return true;
+            }
+        }
+
+        /* Handle "connect" requests (use existing saved credential). */
         if (connect_requested &&
             (!scan_started || !cyw43_wifi_scan_active(&cyw43_state))) {
             if (scan_started) {
@@ -1400,6 +1811,7 @@ static bool serve_scan_page(char *selected_ssid, size_t ssid_capacity,
                 return true;
             }
         }
+
         if (scan_started && !cyw43_wifi_scan_active(&cyw43_state)) {
             finish_scan();
         }
@@ -1424,6 +1836,11 @@ bool wifi_ap_scan_wait_for_client(char *selected_ssid, size_t ssid_capacity,
     selected_password[0] = '\0';
     connect_requested = false;
     connection_status = CONNECTION_STATUS_IDLE;
+    join_requested = false;
+    forget_requested = false;
+    join_status = JOIN_STATUS_IDLE;
+    join_status_message[0] = '\0';
+    ap_should_stop = false;
 
     if (cyw43_arch_init()) {
         LOG_ERROR("Failed to initialize Wi-Fi; continuing normal startup");

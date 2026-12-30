@@ -12,6 +12,35 @@ CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.
 */
 
+/**
+ * @file spi.c
+ * @brief DMA-driven SPI bus driver implementation for the SD card interface.
+ *
+ * @details
+ * Implements my_spi_init(), spi_transfer(), spi_lock()/spi_unlock(), and the
+ * DMA completion ISR declared in spi.h.
+ *
+ * DMA transfer model:
+ * - Two DMA channels are claimed per SPI instance (TX and RX).
+ * - Both channels are started simultaneously to avoid race conditions with the
+ *   SPI FIFO.
+ * - The RX channel raises DMA_IRQ_0 (or DMA_IRQ_1) on completion.
+ * - spi_irq_handler() clears the interrupt flag and releases pSPI->sem.
+ * - spi_transfer() blocks on pSPI->sem with a 1-second timeout.
+ *
+ * PhotoPainter-specific notes:
+ * - The SS (chip-select) GPIO is not set to GPIO_FUNC_SPI; it is driven
+ *   manually by sd_spi_select() / sd_spi_deselect() in sd_spi.c.
+ * - GPIO 2 (SCK) and GPIO 3 (MOSI) are hard-coded for SPI0 in my_spi_init()
+ *   to match the board layout defined in DEV_Config.h.
+ * - The shared-IRQ mutex guard from the original library is disabled because
+ *   this project does not share the SPI DMA IRQ with other drivers.
+ *
+ * @note spi_irq_handler() and spi_transfer() are placed in SRAM
+ *       (__not_in_flash_func) to avoid XIP flash latency during DMA-driven
+ *       transfers and interrupt handling.
+ */
+
 #include <stdbool.h>
 //
 #include "pico/stdlib.h"

@@ -13,11 +13,45 @@ The SD card uses `spi0` through the `FatFs_SPI` library (`lib/FatFs_SPI/`). The 
 | `/pic/` | 7-color BMP images displayed by the firmware |
 | `/pic_raw/` | Original source images uploaded via the web app (not read by the firmware) |
 | `/tools/E-PAPER-ACT/N-color.act` | Waveshare 7-color ACT palette file, required by the browser image converter |
-| `/save_wifi.json` | Saved Wi-Fi credentials (see [networking.md](networking.md)) |
-| `/cached.json` | Cached NTP epoch for log timestamping across reboots |
-| `/sample.json` | Written once at startup to verify SD write access |
+| `/logs/` | Timestamped log files written by `lib/Logger/log.c` |
+| `/configuration.json` | Single configuration file: saved Wi-Fi credentials and cached NTP epoch |
 
 Do not rename or relocate `/pic/`; it is the directory scanned in automatic mode (Mode 0 and Mode 1 in `main.c`).
+
+### configuration.json
+
+`configuration.json` at the SD-card root is the single persistent configuration file. It replaces the former `save_wifi.json` and `cached.json` files. Its schema is:
+
+```json
+{
+    "saved_wifi": [
+        { "ssid": "MyNetwork", "password": "secret" }
+    ],
+    "ntp_epoch": 1718000000
+}
+```
+
+The file is managed exclusively by `lib/json_sample.cpp` and `lib/Logger/log.c`. Do not read or write it from other code.
+
+**Initialization:** `config_init()` is called during `log_start()` (before the logger becomes active) and also from `serve_scan_page()` before the web server starts. If the file is absent, `config_init()` creates it with an empty `saved_wifi` array and `ntp_epoch` of `0`. On a fresh SD card, no manual setup is needed.
+
+**API (declared in `lib/json_sample.h`):**
+
+| Function | Purpose |
+|---|---|
+| `config_init()` | Load file into memory; create with defaults if absent. Returns 0 on success. |
+| `config_get_ntp_epoch()` | Return cached NTP epoch (0 if not set). |
+| `config_save_ntp_epoch(epoch)` | Persist a new NTP epoch. Rewrites the whole file. |
+| `config_save_wifi(ssid, password)` | Add or replace a saved credential. Rewrites the whole file. |
+| `config_forget_wifi(ssid)` | Remove a credential by SSID. Returns 0 removed, 1 not found, -1 error. |
+| `saved_wifi_find_by_ssid(ssid, len, &index)` | Find a credential by SSID bytes. Returns 1 found, 0 not found, -1 error. |
+| `saved_wifi_get_credentials(index, ssid, pw, …)` | Copy SSID and password strings for a credential index. |
+
+**Write pattern:** every mutating call (`config_save_ntp_epoch`, `config_save_wifi`, `config_forget_wifi`) rebuilds the JSON document from the in-memory state and overwrites the file atomically using `FA_CREATE_ALWAYS`. An `f_sync` is called before `f_close`. The file never exceeds 64 KiB; reads are rejected above that limit.
+
+**SD mount handling:** when the logger is active (`log_is_active()` returns non-zero), the SD card is already mounted and `mount_card()` is a no-op. When the logger is not yet active (early startup or the logger failed to start), each call mounts and unmounts around the operation.
+
+**NTP epoch in the logger:** `log.c` calls `config_init()` inside `log_start()` to load the cached epoch. After loading, `load_cached_ntp_time()` reads the epoch from `config_get_ntp_epoch()` and activates log timestamping. When a fresh NTP sync occurs, `log_set_ntp_time()` calls `config_save_ntp_epoch()` to persist it. `log.c` does not open `configuration.json` directly; all access goes through the `config_*` API.
 
 ### File list modes
 
@@ -34,7 +68,7 @@ The BMP reader in `lib/GUI/GUI_BMPfile.c` validates headers, dimensions, bit dep
 
 ### SD card logging
 
-`lib/Logger/log.c` writes log lines to files in `/logs/` on the SD card when the card is present. Log files are named `YYYY-MM-DD_HH-MM.log` and rotate at 8 KiB or when the UTC date changes. A numeric suffix distinguishes files created in the same minute. The logger uses the cached NTP epoch from `cached.json` for timestamps until a fresh NTP response arrives.
+`lib/Logger/log.c` writes log lines to files in `/logs/` on the SD card when the card is present. Log files are named `YYYY-MM-DD_HH-MM.log` and rotate at 8 KiB or when the UTC date changes. A numeric suffix distinguishes files created in the same minute. The logger loads the cached NTP epoch from `configuration.json` via `config_get_ntp_epoch()` for timestamps until a fresh NTP response arrives.
 
 Log macros: `LOG_ERROR`, `LOG_INFO`, `LOG_DEBUG` (from `lib/Logger/log.h`). These write to both UART and the SD log file. Use these macros; do not use raw `printf` or `serial` output for application logging.
 

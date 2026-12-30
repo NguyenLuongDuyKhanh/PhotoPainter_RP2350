@@ -1,3 +1,19 @@
+/*
+ * configuration.json — single SD-card configuration file.
+ *
+ * Schema:
+ *   {
+ *     "saved_wifi": [
+ *       { "ssid": "...", "password": "..." },
+ *       ...
+ *     ],
+ *     "ntp_epoch": 0
+ *   }
+ *
+ * The file is created with defaults if it does not exist.
+ * saved_wifi entries with an empty password are silently skipped when loaded.
+ */
+
 #include "json_sample.h"
 
 #include "ff.h"
@@ -7,9 +23,13 @@
 #include "nlohmann/json.hpp"
 #include "sd_card.h"
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
+
+#define CONFIG_PATH          "0:/configuration.json"
+#define CONFIG_MAX_SIZE      (64u * 1024u)
 
 struct saved_wifi_credential_t {
     std::string ssid;
@@ -17,7 +37,12 @@ struct saved_wifi_credential_t {
 };
 
 static std::vector<saved_wifi_credential_t> saved_wifi_credentials;
-static bool saved_wifi_loaded;
+static time_t cached_ntp_epoch;
+static bool config_loaded;
+
+/* ------------------------------------------------------------------ */
+/* Internal helpers                                                     */
+/* ------------------------------------------------------------------ */
 
 static FRESULT mount_card(sd_card_t *card)
 {
@@ -40,50 +65,73 @@ static int unmount_card(sd_card_t *card, int status)
     return status;
 }
 
-static int create_saved_wifi_file(void)
+/** Write a JSON object to CONFIG_PATH, overwriting any previous content. */
+static int write_config(sd_card_t *card, const nlohmann::json &doc)
 {
-    const nlohmann::json initial = {
-        {"saved_wifi", nlohmann::json::array()}
-    };
-    const std::string contents = initial.dump(4) + "\n";
+    const std::string contents = doc.dump(4) + "\n";
 
     FIL file;
-    FRESULT result = f_open(&file, "save_wifi.json", FA_CREATE_NEW | FA_WRITE);
+    FRESULT result = f_open(&file, CONFIG_PATH,
+                            FA_CREATE_ALWAYS | FA_WRITE);
     if (result != FR_OK) {
-        LOG_ERROR("f_open(save_wifi.json) error: %s (%d)",
-                  FRESULT_str(result), result);
-        return -1;
+        LOG_ERROR("f_open(%s) error: %s (%d)",
+                  CONFIG_PATH, FRESULT_str(result), result);
+        return unmount_card(card, -1);
     }
 
     UINT bytes_written = 0;
     result = f_write(&file, contents.data(),
                      static_cast<UINT>(contents.size()), &bytes_written);
-    bool success = result == FR_OK && bytes_written == contents.size();
+    bool success = result == FR_OK &&
+                   bytes_written == static_cast<UINT>(contents.size());
     if (!success) {
-        LOG_ERROR("f_write(save_wifi.json) failed: %s (%d), wrote %u of %u bytes",
-                  FRESULT_str(result), result,
+        LOG_ERROR("f_write(%s) failed: %s (%d), wrote %u of %u bytes",
+                  CONFIG_PATH, FRESULT_str(result), result,
                   static_cast<unsigned int>(bytes_written),
                   static_cast<unsigned int>(contents.size()));
     }
 
+    if (result == FR_OK) {
+        result = f_sync(&file);
+        if (result != FR_OK) {
+            LOG_ERROR("f_sync(%s) error: %s (%d)",
+                      CONFIG_PATH, FRESULT_str(result), result);
+            success = false;
+        }
+    }
+
     result = f_close(&file);
     if (result != FR_OK) {
-        LOG_ERROR("f_close(save_wifi.json) error: %s (%d)",
-                  FRESULT_str(result), result);
+        LOG_ERROR("f_close(%s) error: %s (%d)",
+                  CONFIG_PATH, FRESULT_str(result), result);
         success = false;
     }
 
-    if (success) {
-        LOG_INFO("Created save_wifi.json with an empty saved_wifi list");
-        return 0;
-    }
-    return -1;
+    return success ? 0 : -1;
 }
 
-int ensure_saved_wifi_file(void)
+/** Build a JSON document from the current in-memory state. */
+static nlohmann::json build_config_doc(void)
+{
+    nlohmann::json wifi_array = nlohmann::json::array();
+    for (const auto &cred : saved_wifi_credentials) {
+        wifi_array.push_back({{"ssid", cred.ssid}, {"password", cred.password}});
+    }
+    return nlohmann::json{
+        {"saved_wifi", wifi_array},
+        {"ntp_epoch",  static_cast<long long>(cached_ntp_epoch)}
+    };
+}
+
+/* ------------------------------------------------------------------ */
+/* Public API                                                           */
+/* ------------------------------------------------------------------ */
+
+int config_init(void)
 {
     saved_wifi_credentials.clear();
-    saved_wifi_loaded = false;
+    cached_ntp_epoch = 0;
+    config_loaded = false;
 
     sd_card_t *card = sd_get_by_num(0);
     if (card == nullptr) {
@@ -97,30 +145,34 @@ int ensure_saved_wifi_file(void)
         return -1;
     }
 
+    /* ---- Try to open existing file ---- */
     FIL file;
-    result = f_open(&file, "save_wifi.json", FA_READ);
+    result = f_open(&file, CONFIG_PATH, FA_READ);
+
     if (result == FR_NO_FILE) {
-        int create_result = create_saved_wifi_file();
-        create_result = unmount_card(card, create_result);
-        saved_wifi_loaded = create_result == 0;
-        return create_result;
+        /* File does not exist — create it with defaults. */
+        LOG_INFO("%s not found; creating with defaults", CONFIG_PATH);
+        const nlohmann::json defaults = build_config_doc();
+        int create_result = write_config(card, defaults);
+        if (create_result == 0) {
+            LOG_INFO("Created %s with defaults", CONFIG_PATH);
+            config_loaded = true;
+        }
+        return unmount_card(card, create_result);
     }
+
     if (result != FR_OK) {
-        LOG_ERROR("f_open(save_wifi.json) error: %s (%d)",
-                  FRESULT_str(result), result);
+        LOG_ERROR("f_open(%s) error: %s (%d)",
+                  CONFIG_PATH, FRESULT_str(result), result);
         return unmount_card(card, -1);
     }
 
-    constexpr FSIZE_t max_file_size = 64 * 1024;
+    /* ---- Read existing file ---- */
     FSIZE_t file_size = f_size(&file);
-    if (file_size > max_file_size) {
-        LOG_ERROR("save_wifi.json exceeds the %u-byte validation limit",
-                  static_cast<unsigned int>(max_file_size));
-        result = f_close(&file);
-        if (result != FR_OK) {
-            LOG_ERROR("f_close(save_wifi.json) error: %s (%d)",
-                      FRESULT_str(result), result);
-        }
+    if (file_size > CONFIG_MAX_SIZE) {
+        LOG_ERROR("%s exceeds the %u-byte limit", CONFIG_PATH,
+                  static_cast<unsigned int>(CONFIG_MAX_SIZE));
+        f_close(&file);
         return unmount_card(card, -1);
     }
 
@@ -128,11 +180,11 @@ int ensure_saved_wifi_file(void)
     bool success = true;
     if (file_size > 0) {
         UINT bytes_read = 0;
-        result = f_read(&file, &contents[0], static_cast<UINT>(file_size),
-                        &bytes_read);
+        result = f_read(&file, &contents[0],
+                        static_cast<UINT>(file_size), &bytes_read);
         if (result != FR_OK || bytes_read != file_size) {
-            LOG_ERROR("f_read(save_wifi.json) failed: %s (%d), read %u of %u bytes",
-                      FRESULT_str(result), result,
+            LOG_ERROR("f_read(%s) failed: %s (%d), read %u of %u bytes",
+                      CONFIG_PATH, FRESULT_str(result), result,
                       static_cast<unsigned int>(bytes_read),
                       static_cast<unsigned int>(file_size));
             success = false;
@@ -141,65 +193,125 @@ int ensure_saved_wifi_file(void)
 
     result = f_close(&file);
     if (result != FR_OK) {
-        LOG_ERROR("f_close(save_wifi.json) error: %s (%d)",
-                  FRESULT_str(result), result);
+        LOG_ERROR("f_close(%s) error: %s (%d)",
+                  CONFIG_PATH, FRESULT_str(result), result);
         success = false;
     }
+
     if (unmount_card(card, success ? 0 : -1) != 0) {
         return -1;
     }
 
-    const nlohmann::json config = nlohmann::json::parse(contents, nullptr, false);
-    if (config.is_discarded()) {
-        LOG_ERROR("save_wifi.json contains invalid JSON");
+    /* ---- Parse JSON ---- */
+    const nlohmann::json doc =
+        nlohmann::json::parse(contents, nullptr, false);
+    if (doc.is_discarded()) {
+        LOG_ERROR("%s contains invalid JSON", CONFIG_PATH);
         return -1;
     }
-    if (!config.is_object() || !config.contains("saved_wifi") ||
-        !config["saved_wifi"].is_array()) {
-        LOG_ERROR("save_wifi.json must contain a saved_wifi array");
+    if (!doc.is_object()) {
+        LOG_ERROR("%s must be a JSON object", CONFIG_PATH);
         return -1;
     }
 
-    const auto &saved_wifi = config["saved_wifi"];
-    std::vector<saved_wifi_credential_t> loaded_credentials;
-    for (size_t i = 0; i < saved_wifi.size(); ++i) {
-        const auto &entry = saved_wifi[i];
-        if (!entry.is_object() || !entry.contains("ssid") ||
-            !entry["ssid"].is_string() || !entry.contains("password") ||
-            !entry["password"].is_string()) {
-            LOG_ERROR("save_wifi.json entry %u must contain string ssid and password fields",
-                      static_cast<unsigned int>(i));
-            return -1;
+    /* ---- Load saved_wifi ---- */
+    if (doc.contains("saved_wifi") && doc["saved_wifi"].is_array()) {
+        const auto &wifi_array = doc["saved_wifi"];
+        std::vector<saved_wifi_credential_t> loaded;
+        for (size_t i = 0; i < wifi_array.size(); ++i) {
+            const auto &entry = wifi_array[i];
+            if (!entry.is_object() ||
+                !entry.contains("ssid") || !entry["ssid"].is_string() ||
+                !entry.contains("password") || !entry["password"].is_string()) {
+                LOG_ERROR("%s entry %u must have string ssid and password",
+                          CONFIG_PATH, static_cast<unsigned int>(i));
+                return -1;
+            }
+            const auto &pw = entry["password"].get_ref<const std::string &>();
+            if (!pw.empty()) {
+                loaded.push_back({
+                    entry["ssid"].get_ref<const std::string &>(),
+                    pw
+                });
+            }
         }
-        const auto &password = entry["password"].get_ref<const std::string &>();
-        if (!password.empty()) {
-            loaded_credentials.push_back({
-                entry["ssid"].get_ref<const std::string &>(),
-                password
-            });
+        saved_wifi_credentials.swap(loaded);
+        LOG_INFO("Loaded %u saved Wi-Fi network(s) from %s",
+                 static_cast<unsigned int>(saved_wifi_credentials.size()),
+                 CONFIG_PATH);
+    } else {
+        LOG_INFO("No saved_wifi array in %s; starting with empty list",
+                 CONFIG_PATH);
+    }
+
+    /* ---- Load ntp_epoch ---- */
+    if (doc.contains("ntp_epoch") && doc["ntp_epoch"].is_number_integer()) {
+        long long epoch_ll = doc["ntp_epoch"].get<long long>();
+        if (epoch_ll > 0) {
+            cached_ntp_epoch = static_cast<time_t>(epoch_ll);
+            LOG_INFO("Loaded cached NTP epoch %lld from %s",
+                     epoch_ll, CONFIG_PATH);
         }
     }
 
-    saved_wifi_credentials.swap(loaded_credentials);
-    saved_wifi_loaded = true;
-    LOG_INFO("save_wifi.json is valid (%u saved network(s))",
-             static_cast<unsigned int>(saved_wifi.size()));
+    config_loaded = true;
     return 0;
+}
+
+time_t config_get_ntp_epoch(void)
+{
+    return cached_ntp_epoch;
+}
+
+int config_save_ntp_epoch(time_t epoch)
+{
+    if (epoch <= 0) {
+        LOG_ERROR("Refusing to save invalid NTP epoch");
+        return -1;
+    }
+
+    cached_ntp_epoch = epoch;
+
+    if (!config_loaded) {
+        /* Nothing loaded yet — just update the in-memory value; the next
+           config_init() will persist it once the SD card is available. */
+        return 0;
+    }
+
+    sd_card_t *card = sd_get_by_num(0);
+    if (card == nullptr) {
+        LOG_ERROR("No SD card is configured");
+        return -1;
+    }
+
+    FRESULT result = mount_card(card);
+    if (result != FR_OK) {
+        LOG_ERROR("f_mount error: %s (%d)", FRESULT_str(result), result);
+        return -1;
+    }
+
+    const nlohmann::json doc = build_config_doc();
+    int write_result = write_config(card, doc);
+    if (write_result == 0) {
+        LOG_INFO("Saved NTP epoch %lld to %s",
+                 static_cast<long long>(epoch), CONFIG_PATH);
+    }
+    return unmount_card(card, write_result);
 }
 
 int saved_wifi_find_by_ssid(const uint8_t *ssid, size_t ssid_length,
                             size_t *credential_index)
 {
-    if (!saved_wifi_loaded || !credential_index ||
-        (!ssid && ssid_length > 0)) {
+    if (!config_loaded || credential_index == nullptr ||
+        (ssid == nullptr && ssid_length > 0)) {
         return -1;
     }
 
     for (size_t i = 0; i < saved_wifi_credentials.size(); ++i) {
-        const auto &credential = saved_wifi_credentials[i];
-        if (credential.ssid.size() == ssid_length &&
+        const auto &cred = saved_wifi_credentials[i];
+        if (cred.ssid.size() == ssid_length &&
             (ssid_length == 0 ||
-             std::memcmp(credential.ssid.data(), ssid, ssid_length) == 0)) {
+             std::memcmp(cred.ssid.data(), ssid, ssid_length) == 0)) {
             *credential_index = i;
             return 1;
         }
@@ -211,27 +323,48 @@ int saved_wifi_get_credentials(size_t credential_index, char *ssid,
                                size_t ssid_capacity, char *password,
                                size_t password_capacity)
 {
-    if (!saved_wifi_loaded || !ssid || !password ||
+    if (!config_loaded || ssid == nullptr || password == nullptr ||
         credential_index >= saved_wifi_credentials.size()) {
         return -1;
     }
 
-    const auto &credential = saved_wifi_credentials[credential_index];
-    if (credential.ssid.size() >= ssid_capacity ||
-        credential.password.size() >= password_capacity) {
+    const auto &cred = saved_wifi_credentials[credential_index];
+    if (cred.ssid.size() >= ssid_capacity ||
+        cred.password.size() >= password_capacity) {
         return -1;
     }
 
-    std::memcpy(ssid, credential.ssid.data(), credential.ssid.size());
-    ssid[credential.ssid.size()] = '\0';
-    std::memcpy(password, credential.password.data(),
-                credential.password.size());
-    password[credential.password.size()] = '\0';
+    std::memcpy(ssid, cred.ssid.data(), cred.ssid.size());
+    ssid[cred.ssid.size()] = '\0';
+    std::memcpy(password, cred.password.data(), cred.password.size());
+    password[cred.password.size()] = '\0';
     return 0;
 }
 
-int create_sample_json_file(void)
+int config_save_wifi(const char *ssid, const char *password)
 {
+    if (ssid == nullptr || password == nullptr ||
+        ssid[0] == '\0' || password[0] == '\0') {
+        LOG_ERROR("config_save_wifi: invalid ssid or password");
+        return -1;
+    }
+
+    std::string new_ssid(ssid);
+    std::string new_password(password);
+
+    /* Replace existing entry or append. */
+    bool replaced = false;
+    for (auto &cred : saved_wifi_credentials) {
+        if (cred.ssid == new_ssid) {
+            cred.password = new_password;
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced) {
+        saved_wifi_credentials.push_back({new_ssid, new_password});
+    }
+
     sd_card_t *card = sd_get_by_num(0);
     if (card == nullptr) {
         LOG_ERROR("No SD card is configured");
@@ -244,55 +377,50 @@ int create_sample_json_file(void)
         return -1;
     }
 
-    const nlohmann::json sample = {
-        {"device", "PhotoPainter_RP2350"},
-        {"message", "Sample JSON written to the SD card"},
-        {"readings", {
-            {"temperature_c", 23.5},
-            {"battery_voltage_v", 3.7}
-        }},
-        {"ready", true}
-    };
-    const std::string contents = sample.dump(2) + "\n";
+    const nlohmann::json doc = build_config_doc();
+    int write_result = write_config(card, doc);
+    if (write_result == 0) {
+        LOG_INFO("Saved Wi-Fi credential for SSID: %s", ssid);
+    }
+    return unmount_card(card, write_result);
+}
 
-    FIL file;
-    bool success = true;
-    result = f_open(&file, "sample.json", FA_CREATE_ALWAYS | FA_WRITE);
+int config_forget_wifi(const char *ssid)
+{
+    if (ssid == nullptr || ssid[0] == '\0') {
+        return -1;
+    }
+
+    std::string target(ssid);
+    size_t before = saved_wifi_credentials.size();
+    saved_wifi_credentials.erase(
+        std::remove_if(saved_wifi_credentials.begin(),
+                       saved_wifi_credentials.end(),
+                       [&target](const saved_wifi_credential_t &c) {
+                           return c.ssid == target;
+                       }),
+        saved_wifi_credentials.end());
+
+    if (saved_wifi_credentials.size() == before) {
+        return 1; /* not found */
+    }
+
+    sd_card_t *card = sd_get_by_num(0);
+    if (card == nullptr) {
+        LOG_ERROR("No SD card is configured");
+        return -1;
+    }
+
+    FRESULT result = mount_card(card);
     if (result != FR_OK) {
-        LOG_ERROR("f_open(sample.json) error: %s (%d)",
-                  FRESULT_str(result), result);
-        success = false;
-    } else {
-        UINT bytes_written = 0;
-        result = f_write(&file, contents.data(),
-                         static_cast<UINT>(contents.size()), &bytes_written);
-        if (result != FR_OK || bytes_written != contents.size()) {
-            LOG_ERROR("f_write(sample.json) failed: %s (%d), wrote %u of %u bytes",
-                      FRESULT_str(result), result,
-                      static_cast<unsigned int>(bytes_written),
-                      static_cast<unsigned int>(contents.size()));
-            success = false;
-        }
-
-        result = f_close(&file);
-        if (result != FR_OK) {
-            LOG_ERROR("f_close(sample.json) error: %s (%d)",
-                      FRESULT_str(result), result);
-            success = false;
-        }
+        LOG_ERROR("f_mount error: %s (%d)", FRESULT_str(result), result);
+        return -1;
     }
 
-    if (!log_is_active()) {
-        result = f_unmount(card->pcName);
-        if (result != FR_OK) {
-            LOG_ERROR("f_unmount error: %s (%d)", FRESULT_str(result), result);
-            success = false;
-        }
+    const nlohmann::json doc = build_config_doc();
+    int write_result = write_config(card, doc);
+    if (write_result == 0) {
+        LOG_INFO("Removed saved Wi-Fi credential for SSID: %s", ssid);
     }
-
-    if (success) {
-        LOG_INFO("Wrote sample.json to the SD card");
-        return 0;
-    }
-    return -1;
+    return unmount_card(card, write_result);
 }

@@ -17,8 +17,8 @@ extern const char *fileList;
 extern char pathName[];
 
 #define enChargingRtc 0
-
-#define NTP_CLOCK_HOLD_MS 60*1000
+// inline constexpr uint8_t SPI_READ_ERROR_OFR        = 1 << 3; ///< Out of Range
+inline constexpr uint8_t NTP_CLOCK_HOLD_MS = 60*1000;
 
 /*
 Mode 0: Automatically get pic folder names and sort them
@@ -146,9 +146,6 @@ int main(void)
     }
     if(isCard)
     {
-        if (create_sample_json_file() != 0) {
-            LOG_ERROR("Failed to create sample JSON file on the SD card");
-        }
         if(Mode == 0)
         {
             sdScanDir();

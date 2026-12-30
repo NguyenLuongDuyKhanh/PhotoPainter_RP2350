@@ -20,6 +20,7 @@ target_link_libraries(picow_ap_scan INTERFACE
         pico_cyw43_arch_lwip_poll
         pico_stdlib
         pico_lwip_http
+        pico_lwip_mdns
         ap_scan_content
         )
 

@@ -12,6 +12,23 @@ CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.
 */
 
+/**
+ * @file sd_spi.c
+ * @brief SD card SPI transaction layer implementation.
+ *
+ * @details
+ * Implements the CS-control wrappers and clock-rate switching declared in
+ * sd_spi.h.  All functions access the SPI bus through the DMA-driven
+ * primitives in spi.c (spi_transfer() / spi_lock() / spi_unlock()).
+ *
+ * CS management:
+ * - sd_spi_select():   drives CS low, clocks one fill byte (0xFF).
+ * - sd_spi_deselect(): drives CS high, clocks one fill byte so the SD card
+ *   releases its MISO line before the next device uses the bus.
+ *
+ * @note No function in this file is safe to call from an ISR.
+ */
+
 /* Standard includes. */
 #include <stdint.h>
 #include <stdio.h>

@@ -32,11 +32,45 @@
 #
 
 ******************************************************************************/
+/**
+ * @file Debug.h
+ * @brief Conditional debug-print macro for the Waveshare e-paper driver layer.
+ *
+ * @details
+ * Wraps the project logger so that driver-level trace output can be compiled
+ * in or out without touching call sites.  When the pre-processor symbol
+ * @c DEBUG is defined and non-zero, @c Debug() expands to @c LOG_DEBUG() from
+ * @c log.h.  When @c DEBUG is absent or zero the macro expands to nothing, so
+ * the call and its arguments are removed entirely by the compiler.
+ *
+ * Usage:
+ * @code
+ * Debug("EPD reset, waited %d ms\n", wait_ms);
+ * @endcode
+ *
+ * @note Define @c DEBUG on the compiler command line (@c -DDEBUG=1) or via
+ *       CMake to enable output.  Leaving it undefined produces no overhead.
+ *
+ * @see log.h for the underlying @c LOG_DEBUG implementation.
+ */
 #ifndef __DEBUG_H
 #define __DEBUG_H
 
 #include "log.h"
 
+/**
+ * @brief Emit a debug message when DEBUG is enabled.
+ *
+ * Expands to @c LOG_DEBUG(__info, ...) when @c DEBUG is non-zero, and to
+ * nothing otherwise.  The macro accepts a printf-style format string and
+ * optional arguments identical to those accepted by @c LOG_DEBUG.
+ *
+ * @param __info  printf-style format string literal.
+ * @param ...     Optional format arguments.
+ *
+ * @note Not safe to call from an ISR context because @c LOG_DEBUG may use
+ *       @c printf which calls @c stdio, which is not ISR-safe on the RP2350.
+ */
 #if DEBUG
 	#define Debug(__info,...) LOG_DEBUG(__info,##__VA_ARGS__)
 #else

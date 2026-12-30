@@ -18,5 +18,7 @@ The full agent policy, routing table, and detailed rules are in [`AGENTS.md`](..
 - **Pin assignments:** all in `lib/Config/DEV_Config.h`
 - **Image format:** uncompressed 24-bit BMP, 800×480 or 480×800, 7 exact palette colors only
 - **Web sources:** `lib/pico_w/wifi/ap_scan/content/` (edit these; not the generated `.inc`)
+- **Config file:** `0:/configuration.json` on the SD card — saved Wi-Fi credentials and NTP epoch cache; managed by `lib/json_sample.cpp` via `config_init()` / `config_save_wifi()` / `config_forget_wifi()` / `config_save_ntp_epoch()`
+- **mDNS:** device registers as `photopainter.local` on the local network after a successful Wi-Fi connection; requires `LWIP_MDNS_RESPONDER=1` in both `lwipopts.h` and `CMakeLists.txt` `target_compile_definitions`
 - **OTA:** requires A/B partition table and NTP sync; never remove `confirm_flash_update_boot()`
 - **Power:** disable watchdog before P-state; complete SD writes before `powerOff()`
