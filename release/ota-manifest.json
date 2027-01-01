@@ -1,6 +1,6 @@
 {
-  "version": "0.0.3",
+  "version": "0.0.5",
   "board": "pico2_w",
   "size": 2279424,
-  "sha256": "988b3aea0550b1cc8aa40cc56b6da6d61a061ea49d40c8c236cb024ee6cf2fc3"
+  "sha256": "9ecef5c0deaefe427303547a626dce8fae35d62f242d121005f75a922adde0e8"
 }

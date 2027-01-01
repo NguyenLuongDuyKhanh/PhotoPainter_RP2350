@@ -53,8 +53,16 @@ def main():
 
     firmware = required_files["firmware"].read_bytes()
     manifest = json.loads(required_files["manifest"].read_text())
-    if manifest.get("version") != version or manifest.get("board") != "pico2_w":
-        fail("Release manifest does not match firmware.json or pico2_w")
+    if manifest.get("version") != version:
+        fail(
+            f"Release manifest version {manifest.get('version')!r} does not "
+            f"match firmware.json version {version!r}"
+        )
+    if manifest.get("board") != "pico2_w":
+        fail(
+            f"Release manifest board {manifest.get('board')!r} does not match "
+            "'pico2_w'"
+        )
     if manifest.get("size") != len(firmware):
         fail("Manifest firmware size does not match release/epd.uf2")
     if manifest.get("sha256") != hashlib.sha256(firmware).hexdigest():
