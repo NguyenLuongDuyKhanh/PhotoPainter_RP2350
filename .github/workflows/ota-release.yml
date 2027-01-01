@@ -9,37 +9,14 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  publish-release:
     runs-on: ubuntu-latest
     steps:
       - name: Check out PhotoPainter
         uses: actions/checkout@v4
 
-      - name: Install build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes \
-            cmake \
-            gcc-arm-none-eabi \
-            libnewlib-arm-none-eabi \
-            libstdc++-arm-none-eabi-newlib \
-            python3
-
-      - name: Check out Pico SDK
-        uses: actions/checkout@v4
-        with:
-          repository: raspberrypi/pico-sdk
-          ref: 2.3.1
-          path: pico-sdk
-          submodules: recursive
-
-      - name: Build firmware and release assets
-        run: |
-          cmake -S . -B build \
-            -DPICO_SDK_PATH="${GITHUB_WORKSPACE}/pico-sdk" \
-            -DPICO_BOARD=pico2_w \
-            -DPICO_PLATFORM=rp2350-arm-s
-          cmake --build build --parallel
+      - name: Verify prebuilt release assets
+        run: python3 -B scripts/verify_ota_release.py
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2

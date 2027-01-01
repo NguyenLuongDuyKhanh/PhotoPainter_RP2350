@@ -66,24 +66,37 @@ The generated files are:
 - `release/ota-partition-table.uf2`: RP2350 A/B partition table for one-time
   device setup
 
-`release/` is ignored by Git; these are build outputs, not source files. The
-packaging target checks the firmware UF2 against the configured application
-slots and uses the Pico SDK's version-matched `picotool` to generate the
-partition-table UF2. A separate `picotool` apt package is not required.
+These are build outputs rather than source files. The packaging target checks
+the firmware UF2 against the configured application slots and uses the Pico
+SDK's version-matched `picotool` to generate the partition-table UF2. A
+separate `picotool` apt package is not required. The three release files are
+allowed by `.gitignore` so they can be committed with a release; other
+temporary files in `release/` remain ignored.
 
-To publish a release, update `version` in `firmware.json`, commit the release
-changes, then push a matching version tag. For example, if the version is
-`1.2.3`:
+To publish a release, update `version` in `firmware.json`, build the release
+assets, and commit the firmware changes and all three release files. For
+example, for version `1.2.3`:
 
 ```sh
+git add firmware.json \
+  release/epd.uf2 \
+  release/ota-manifest.json \
+  release/ota-partition-table.uf2
+git commit -m "Prepare release v1.2.3"
+git push origin master
 git tag -a v1.2.3 -m "Release v1.2.3"
 git push origin v1.2.3
 ```
 
-The GitHub Actions workflow builds the same OTA assets in its clean runner and
-attaches them to the release. It rejects tags that do not match
-`firmware.json`. See the [OTA guide](./ProgressNotes/OTA.md) for device setup,
-update behavior, and release details.
+The GitHub Actions workflow does not compile firmware. It verifies the
+prebuilt files at the tagged commit, checks the tag and manifest versions and
+firmware hash and UF2 structure, then attaches the files to the release. The
+three release assets, `firmware.json`, partition definition, and OTA
+validation scripts must be present in the tagged commit. Commit source and
+workflow changes before preparing the release; commit the generated assets
+before pushing the tag. See the
+[OTA guide](./ProgressNotes/OTA.md) for device setup, update behavior, and
+release details.
 
 ## NTP time, AON timer, and low-power cycle
 

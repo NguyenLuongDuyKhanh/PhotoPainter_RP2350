@@ -1,3 +1,6 @@
 /build/
-/release/
+/release/*
+!/release/epd.uf2
+!/release/ota-manifest.json
+!/release/ota-partition-table.uf2
 /lib/nlohmann_json-src/
