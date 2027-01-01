@@ -25,11 +25,9 @@
 #include "ff.h"
 #include "hw_config.h"
 #include "log.h"
-#include "json_sample.h"
+#include "Configuration/configuration_manager.h"
 #include "wifi_ap_scan.h"
 
-#define AP_SSID "picow_test"
-#define AP_PASSWORD "password"
 #define CLIENT_WAIT_MS 20000
 #define SCAN_INTERVAL_MS 10000
 #define MAX_SCAN_RESULTS 32
@@ -42,6 +40,12 @@
 #define N_COLOR_ACT_SIZE 772u
 #define MAX_UPLOAD_FILENAME_LENGTH 48
 #define UPLOAD_PATH_CAPACITY 80
+#define THUMBNAIL_PATH_CAPACITY (FF_LFN_BUF + 32)
+#define THUMBNAIL_MAX_WIDTH 120u
+#define THUMBNAIL_MAX_HEIGHT 72u
+#define BMP_HEADER_SIZE 54u
+#define BMP_SOURCE_ROW_BUFFER_SIZE (800u * 3u)
+#define BMP_THUMBNAIL_ROW_BUFFER_SIZE (THUMBNAIL_MAX_WIDTH * 3u + 3u)
 
 typedef enum {
     CONNECTION_STATUS_IDLE,
@@ -97,9 +101,16 @@ static unsigned int stored_result_count;
 static unsigned int omitted_result_count;
 static char file_list_html[FILE_LIST_HTML_CAPACITY];
 static size_t file_list_html_length;
+static char hidden_file_list_html[FILE_LIST_HTML_CAPACITY];
+static size_t hidden_file_list_html_length;
 static char pic_filenames[MAX_PIC_FILES][FF_LFN_BUF + 1];
+static char hidden_filenames[MAX_PIC_FILES][FF_LFN_BUF + 1];
 static size_t pic_file_count;
+static size_t hidden_file_count;
+static uint8_t thumbnail_source_row[BMP_SOURCE_ROW_BUFFER_SIZE];
+static uint8_t thumbnail_output_row[BMP_THUMBNAIL_ROW_BUFFER_SIZE];
 static unsigned int omitted_pic_file_count;
+static unsigned int omitted_hidden_file_count;
 static uint32_t pic_file_generation;
 static bool scan_started;
 static bool connect_requested;
@@ -109,7 +120,7 @@ static volatile connection_status_t connection_status;
 static absolute_time_t next_scan_time;
 static image_upload_t image_upload;
 static char upload_result[128] = "Choose an image to convert and upload.";
-static char file_action_result[128] = "Files in the SD-card /pic folder.";
+static char file_action_result[128] = "Manage images for the gallery.";
 static char ap_ssid[33] = AP_SSID;
 static char ap_ip[IP4ADDR_STRLEN_MAX] = "192.168.4.1";
 
@@ -124,10 +135,13 @@ static volatile bool ap_should_stop;
 
 static bool settings_save_requested;
 static uint32_t settings_sleep_interval_s;
+static bool settings_dashboard_enabled;
+static uint32_t settings_dashboard_images_per_display;
 
 static const char *ssi_tags[] = {
     "networks", "connection", "upload_result", "ap_ssid", "ap_ip", "files",
-    "action", "wifi_status", "sleep_secs", "firmware_version"};
+    "action", "wifi_status", "sleep_secs", "firmware_version", "hidden",
+    "dashboard_enabled", "dashboard_images_per_display"};
 
 static const char *connect_cgi_handler(int index, int parameter_count,
                                        char *parameter_names[],
@@ -147,6 +161,12 @@ static const char *images_page_cgi_handler(int index, int parameter_count,
 static const char *delete_image_cgi_handler(int index, int parameter_count,
                                             char *parameter_names[],
                                             char *parameter_values[]);
+static const char *hide_image_cgi_handler(int index, int parameter_count,
+                                           char *parameter_names[],
+                                           char *parameter_values[]);
+static const char *show_image_cgi_handler(int index, int parameter_count,
+                                          char *parameter_names[],
+                                          char *parameter_values[]);
 static const char *settings_cgi_handler(int index, int parameter_count,
                                         char *parameter_names[],
                                         char *parameter_values[]);
@@ -155,9 +175,12 @@ static bool extract_upload_filename(const char *request, size_t request_length,
                                    bool raw);
 static bool upload_image_filename_is_valid(const char *filename, bool raw);
 static bool is_bmp_filename(const char *filename);
+static bool build_thumbnail_path(const char *filename, char *path,
+                                 size_t path_capacity);
+static bool generate_image_thumbnail(const char *filename);
 static void set_upload_result(const char *message);
 static void finish_image_upload(void);
-static bool build_pic_file_list(void);
+static bool build_image_file_lists(void);
 
 static tCGI cgi_handlers[] = {
     {"/connect.cgi", connect_cgi_handler},
@@ -166,6 +189,8 @@ static tCGI cgi_handlers[] = {
     {"/wifi", wifi_page_cgi_handler},
     {"/images", images_page_cgi_handler},
     {"/delete_image.cgi", delete_image_cgi_handler},
+    {"/hide_image.cgi", hide_image_cgi_handler},
+    {"/show_image.cgi", show_image_cgi_handler},
     {"/settings.cgi", settings_cgi_handler}
 };
 
@@ -380,11 +405,383 @@ static bool is_bmp_filename(const char *filename) {
     return filename_has_extension(filename, "bmp");
 }
 
-static bool build_pic_file_list(void) {
+static bool build_thumbnail_path(const char *filename, char *path,
+                                 size_t path_capacity) {
+    if (!filename || !path || !is_bmp_filename(filename)) {
+        return false;
+    }
+
+    const char *extension = strrchr(filename, '.');
+    size_t stem_length = (size_t)(extension - filename);
+    if (stem_length + sizeof(".THUMBNAILS") - 1 > FF_MAX_LFN) {
+        return false;
+    }
+    int path_length = snprintf(path, path_capacity,
+                               "0:/thumbnails/%.*s.THUMBNAILS",
+                               (int)stem_length, filename);
+    return path_length >= 0 && (size_t)path_length < path_capacity;
+}
+
+static uint16_t read_u16_le(const uint8_t *bytes) {
+    return (uint16_t)bytes[0] | (uint16_t)((uint16_t)bytes[1] << 8);
+}
+
+static uint32_t read_u32_le(const uint8_t *bytes) {
+    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) |
+           ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+}
+
+static void write_u16_le(uint8_t *bytes, uint16_t value) {
+    bytes[0] = (uint8_t)value;
+    bytes[1] = (uint8_t)(value >> 8);
+}
+
+static void write_u32_le(uint8_t *bytes, uint32_t value) {
+    bytes[0] = (uint8_t)value;
+    bytes[1] = (uint8_t)(value >> 8);
+    bytes[2] = (uint8_t)(value >> 16);
+    bytes[3] = (uint8_t)(value >> 24);
+}
+
+static bool generate_image_thumbnail(const char *filename) {
+    char source_path[UPLOAD_PATH_CAPACITY];
+    int source_path_length =
+        snprintf(source_path, sizeof(source_path), "0:/pic/%s", filename);
+    char thumbnail_path[THUMBNAIL_PATH_CAPACITY];
+    if (source_path_length < 0 ||
+        (size_t)source_path_length >= sizeof(source_path) ||
+        !build_thumbnail_path(filename, thumbnail_path,
+                              sizeof(thumbnail_path))) {
+        LOG_ERROR("Unable to build thumbnail paths for %s", filename);
+        return false;
+    }
+
+    FRESULT result = f_mkdir("0:/thumbnails");
+    if (result == FR_EXIST) {
+        FILINFO directory_info = {0};
+        result = f_stat("0:/thumbnails", &directory_info);
+        if (result == FR_OK && !(directory_info.fattrib & AM_DIR)) {
+            result = FR_INVALID_NAME;
+        }
+    }
+    if (result != FR_OK) {
+        LOG_ERROR("Unable to create the thumbnail folder (%d)", result);
+        return false;
+    }
+
+    FIL source_file = {0};
+    FIL thumbnail_file = {0};
+    bool source_open = false;
+    bool thumbnail_open = false;
+    bool thumbnail_created = false;
+    bool success = false;
+    uint8_t source_header[BMP_HEADER_SIZE];
+    uint8_t thumbnail_header[BMP_HEADER_SIZE] = {0};
+    UINT bytes_read = 0;
+    UINT bytes_written = 0;
+
+    result = f_open(&source_file, source_path, FA_READ);
+    if (result != FR_OK) {
+        LOG_ERROR("Unable to open BMP for thumbnail generation (%d)", result);
+        goto cleanup;
+    }
+    source_open = true;
+
+    FSIZE_t source_size = f_size(&source_file);
+    result = f_read(&source_file, source_header, sizeof(source_header),
+                    &bytes_read);
+    if (result != FR_OK || bytes_read != sizeof(source_header)) {
+        LOG_ERROR("Unable to read BMP header for thumbnail generation (%d)",
+                  result);
+        goto cleanup;
+    }
+
+    uint32_t source_width = read_u32_le(&source_header[18]);
+    uint32_t source_height = read_u32_le(&source_header[22]);
+    bool dimensions_supported =
+        (source_width == 800 && source_height == 480) ||
+        (source_width == 480 && source_height == 800);
+    uint32_t source_row_stride = (source_width * 3u + 3u) & ~3u;
+    uint32_t expected_source_size =
+        BMP_HEADER_SIZE + source_row_stride * source_height;
+    if (source_header[0] != 'B' || source_header[1] != 'M' ||
+        read_u32_le(&source_header[2]) != source_size ||
+        read_u32_le(&source_header[10]) != BMP_HEADER_SIZE ||
+        read_u32_le(&source_header[14]) != 40 ||
+        !dimensions_supported || read_u16_le(&source_header[26]) != 1 ||
+        read_u16_le(&source_header[28]) != 24 ||
+        read_u32_le(&source_header[30]) != 0 ||
+        read_u32_le(&source_header[34]) !=
+            source_row_stride * source_height ||
+        source_size != expected_source_size) {
+        LOG_ERROR("Uploaded BMP is not valid for thumbnail generation");
+        goto cleanup;
+    }
+
+    uint32_t thumbnail_width = source_width > source_height
+                                   ? THUMBNAIL_MAX_WIDTH
+                                   : (source_width * THUMBNAIL_MAX_HEIGHT +
+                                      source_height / 2) /
+                                         source_height;
+    uint32_t thumbnail_height = THUMBNAIL_MAX_HEIGHT;
+    uint32_t thumbnail_row_stride = (thumbnail_width * 3u + 3u) & ~3u;
+    uint32_t thumbnail_data_size =
+        thumbnail_row_stride * thumbnail_height;
+    uint32_t thumbnail_file_size = BMP_HEADER_SIZE + thumbnail_data_size;
+
+    thumbnail_header[0] = 'B';
+    thumbnail_header[1] = 'M';
+    write_u32_le(&thumbnail_header[2], thumbnail_file_size);
+    write_u32_le(&thumbnail_header[10], BMP_HEADER_SIZE);
+    write_u32_le(&thumbnail_header[14], 40);
+    write_u32_le(&thumbnail_header[18], thumbnail_width);
+    write_u32_le(&thumbnail_header[22], thumbnail_height);
+    write_u16_le(&thumbnail_header[26], 1);
+    write_u16_le(&thumbnail_header[28], 24);
+    write_u32_le(&thumbnail_header[34], thumbnail_data_size);
+    write_u32_le(&thumbnail_header[38], 2835);
+    write_u32_le(&thumbnail_header[42], 2835);
+
+    result = f_open(&thumbnail_file, thumbnail_path,
+                    FA_CREATE_ALWAYS | FA_WRITE);
+    if (result != FR_OK) {
+        LOG_ERROR("Unable to create image thumbnail (%d)", result);
+        goto cleanup;
+    }
+    thumbnail_open = true;
+    thumbnail_created = true;
+
+    result = f_write(&thumbnail_file, thumbnail_header,
+                     sizeof(thumbnail_header), &bytes_written);
+    if (result != FR_OK || bytes_written != sizeof(thumbnail_header)) {
+        LOG_ERROR("Unable to write thumbnail BMP header (%d)", result);
+        goto cleanup;
+    }
+
+    for (uint32_t row = 0; row < thumbnail_height; ++row) {
+        uint32_t source_row = row * source_height / thumbnail_height;
+        FSIZE_t source_offset =
+            BMP_HEADER_SIZE + source_row * source_row_stride;
+        result = f_lseek(&source_file, source_offset);
+        if (result != FR_OK) {
+            LOG_ERROR("Unable to seek source BMP row for thumbnail (%d)",
+                      result);
+            goto cleanup;
+        }
+        result = f_read(&source_file, thumbnail_source_row,
+                        source_row_stride, &bytes_read);
+        if (result != FR_OK || bytes_read != source_row_stride) {
+            LOG_ERROR("Unable to read source BMP row for thumbnail (%d)",
+                      result);
+            goto cleanup;
+        }
+
+        memset(thumbnail_output_row, 0, thumbnail_row_stride);
+        for (uint32_t column = 0; column < thumbnail_width; ++column) {
+            uint32_t source_column = column * source_width / thumbnail_width;
+            memcpy(&thumbnail_output_row[column * 3u],
+                   &thumbnail_source_row[source_column * 3u], 3);
+        }
+        result = f_write(&thumbnail_file, thumbnail_output_row,
+                         thumbnail_row_stride, &bytes_written);
+        if (result != FR_OK || bytes_written != thumbnail_row_stride) {
+            LOG_ERROR("Unable to write thumbnail BMP row (%d)", result);
+            goto cleanup;
+        }
+    }
+
+    result = f_sync(&thumbnail_file);
+    if (result != FR_OK) {
+        LOG_ERROR("Unable to sync image thumbnail (%d)", result);
+        goto cleanup;
+    }
+    success = true;
+
+cleanup:
+    if (thumbnail_open) {
+        FRESULT close_result = f_close(&thumbnail_file);
+        if (close_result != FR_OK) {
+            LOG_ERROR("Unable to close image thumbnail (%d)", close_result);
+            success = false;
+        }
+    }
+    if (source_open) {
+        FRESULT close_result = f_close(&source_file);
+        if (close_result != FR_OK) {
+            LOG_ERROR("Unable to close source BMP after thumbnailing (%d)",
+                      close_result);
+            success = false;
+        }
+    }
+    if (!success && thumbnail_created) {
+        FRESULT unlink_result = f_unlink(thumbnail_path);
+        if (unlink_result != FR_OK && unlink_result != FR_NO_FILE) {
+            LOG_ERROR("Unable to remove incomplete thumbnail (%d)",
+                      unlink_result);
+        }
+    }
+    if (success) {
+        LOG_INFO("Created image thumbnail: %s", thumbnail_path);
+    }
+    return success;
+}
+
+static bool append_image_directory_listing(
+    const char *directory_path, const char *directory_label, bool hidden,
+    bool allow_missing, char *html, size_t html_capacity, size_t *html_length,
+    char filenames[MAX_PIC_FILES][FF_LFN_BUF + 1], size_t *file_count,
+    unsigned int *omitted_file_count) {
+    DIR directory = {0};
+    FRESULT result = f_opendir(&directory, directory_path);
+    if (allow_missing && (result == FR_NO_PATH || result == FR_NO_FILE)) {
+        append_text(html, html_capacity, html_length,
+                    "<li class=\"empty\">No hidden images.</li>");
+        return true;
+    }
+    if (result != FR_OK) {
+        LOG_ERROR("Unable to open the %s folder (%d)", directory_label,
+                  result);
+        snprintf(file_action_result, sizeof(file_action_result),
+                 "Unable to open the %s folder.", directory_label);
+        append_text(html, html_capacity, html_length,
+                    "<li class=\"empty\">Unable to open %s.</li>",
+                    directory_label);
+        return false;
+    }
+
+    FILINFO info = {0};
+    while ((result = f_readdir(&directory, &info)) == FR_OK &&
+           info.fname[0] != '\0') {
+        if (info.fattrib & AM_DIR) {
+            continue;
+        }
+        if (!pic_filename_is_safe(info.fname) ||
+            *file_count >= MAX_PIC_FILES ||
+            *html_length + 96 >= html_capacity) {
+            ++*omitted_file_count;
+            continue;
+        }
+
+        size_t file_index = *file_count;
+        size_t item_start = *html_length;
+        snprintf(filenames[file_index], FF_LFN_BUF + 1, "%s", info.fname);
+        append_text(html, html_capacity, html_length,
+                    "<li class=\"file-item\"><div class=\"file-meta\">"
+                    "<strong class=\"file-name\">");
+        append_escaped_html(html, html_capacity, html_length,
+                            filenames[file_index]);
+        append_text(html, html_capacity, html_length,
+                    "</strong><span class=\"file-size\">%llu bytes</span>"
+                    "</div><div class=\"file-actions\">",
+                    (unsigned long long)info.fsize);
+
+        if (is_bmp_filename(filenames[file_index])) {
+            char thumbnail_path[THUMBNAIL_PATH_CAPACITY];
+            if (build_thumbnail_path(filenames[file_index], thumbnail_path,
+                                     sizeof(thumbnail_path))) {
+                FILINFO thumbnail_info = {0};
+                FRESULT thumbnail_result =
+                    f_stat(thumbnail_path, &thumbnail_info);
+                if (thumbnail_result == FR_OK &&
+                    !(thumbnail_info.fattrib & AM_DIR)) {
+                    append_text(html, html_capacity, html_length,
+                                "<img class=\"image-thumbnail\" "
+                                "src=\"%s/%lu-%u.bmp\" alt=\"\" "
+                                "loading=\"lazy\">",
+                                hidden ? "/thumbnail_hidden" : "/thumbnail",
+                                (unsigned long)pic_file_generation,
+                                (unsigned int)file_index);
+                } else if (thumbnail_result != FR_NO_FILE &&
+                           thumbnail_result != FR_NO_PATH) {
+                    LOG_ERROR("Unable to find cached thumbnail %s (%d)",
+                              thumbnail_path, thumbnail_result);
+                }
+            }
+        }
+
+        if (!hidden && is_bmp_filename(filenames[file_index])) {
+            append_text(html, html_capacity, html_length,
+                        "<button class=\"preview-button\" type=\"button\" "
+                        "data-preview-id=\"%u\" data-preview-generation=\"%lu\">"
+                        "Preview</button>",
+                        (unsigned int)file_index,
+                        (unsigned long)pic_file_generation);
+        } else if (!hidden) {
+            append_text(html, html_capacity, html_length,
+                        "<span class=\"file-unavailable\">BMP preview only</span>");
+        }
+
+        append_text(html, html_capacity, html_length,
+                    "<form class=\"move-image-form\" action=\"%s\" "
+                    "method=\"get\"><input type=\"hidden\" name=\"id\" "
+                    "value=\"%u\"><input type=\"hidden\" name=\"generation\" "
+                    "value=\"%lu\"><button type=\"submit\">%s</button></form>",
+                    hidden ? "/show_image.cgi" : "/hide_image.cgi",
+                    (unsigned int)file_index,
+                    (unsigned long)pic_file_generation,
+                    hidden ? "Show" : "Hide");
+
+        if (!hidden) {
+            append_text(html, html_capacity, html_length,
+                        "<form class=\"delete-form\" action=\"/delete_image.cgi\" "
+                        "method=\"get\"><input type=\"hidden\" name=\"id\" "
+                        "value=\"%u\"><input type=\"hidden\" name=\"generation\" "
+                        "value=\"%lu\"><button class=\"delete-button\" "
+                        "type=\"submit\">Remove</button></form>",
+                        (unsigned int)file_index,
+                        (unsigned long)pic_file_generation);
+        }
+        append_text(html, html_capacity, html_length, "</div></li>");
+
+        if (*html_length >= html_capacity - 1 ||
+            *html_length + 96 >= html_capacity) {
+            *html_length = item_start;
+            html[*html_length] = '\0';
+            ++*omitted_file_count;
+            continue;
+        }
+        ++*file_count;
+    }
+
+    FRESULT close_result = f_closedir(&directory);
+    if (result != FR_OK) {
+        LOG_ERROR("Unable to read the %s folder (%d)", directory_label,
+                  result);
+        snprintf(file_action_result, sizeof(file_action_result),
+                 "Unable to finish reading the %s folder.", directory_label);
+        append_text(html, html_capacity, html_length,
+                    "<li class=\"empty\">Unable to finish reading %s.</li>",
+                    directory_label);
+    }
+    if (close_result != FR_OK) {
+        LOG_ERROR("Unable to close the %s folder (%d)", directory_label,
+                  close_result);
+        snprintf(file_action_result, sizeof(file_action_result),
+                 "Unable to close the %s folder.", directory_label);
+    }
+    if (*file_count == 0 && *omitted_file_count == 0 &&
+        result == FR_OK) {
+        append_text(html, html_capacity, html_length,
+                    "<li class=\"empty\">No files found in %s.</li>",
+                    directory_label);
+    }
+    if (*omitted_file_count > 0) {
+        append_text(html, html_capacity, html_length,
+                    "<li class=\"note\">%u additional file(s) omitted.</li>",
+                    *omitted_file_count);
+    }
+    return result == FR_OK && close_result == FR_OK;
+}
+
+static bool build_image_file_lists(void) {
     file_list_html_length = 0;
     file_list_html[0] = '\0';
+    hidden_file_list_html_length = 0;
+    hidden_file_list_html[0] = '\0';
     pic_file_count = 0;
+    hidden_file_count = 0;
     omitted_pic_file_count = 0;
+    omitted_hidden_file_count = 0;
     ++pic_file_generation;
     if (pic_file_generation == 0) {
         ++pic_file_generation;
@@ -399,126 +796,26 @@ static bool build_pic_file_list(void) {
         append_text(file_list_html, sizeof(file_list_html),
                     &file_list_html_length,
                     "<li class=\"empty\">The SD card is unavailable.</li>");
+        append_text(hidden_file_list_html, sizeof(hidden_file_list_html),
+                    &hidden_file_list_html_length,
+                    "<li class=\"empty\">The SD card is unavailable.</li>");
         return false;
     }
 
-    DIR directory = {0};
-    result = f_opendir(&directory, "0:/pic");
-    if (result != FR_OK) {
-        LOG_ERROR("Unable to open the /pic folder (%d)", result);
-        snprintf(file_action_result, sizeof(file_action_result),
-                 "Unable to open the /pic folder.");
-        append_text(file_list_html, sizeof(file_list_html),
-                    &file_list_html_length,
-                    "<li class=\"empty\">Unable to open the /pic folder.</li>");
-        if (!unmount_web_sd_card(card, mounted_here)) {
-            snprintf(file_action_result, sizeof(file_action_result),
-                     "Unable to open /pic or unmount the SD card.");
-        }
-        return false;
-    }
-
-    FILINFO info = {0};
-    while ((result = f_readdir(&directory, &info)) == FR_OK &&
-           info.fname[0] != '\0') {
-        if (info.fattrib & AM_DIR) {
-            continue;
-        }
-        if (!pic_filename_is_safe(info.fname)) {
-            ++omitted_pic_file_count;
-            continue;
-        }
-        if (pic_file_count >= MAX_PIC_FILES) {
-            ++omitted_pic_file_count;
-            continue;
-        }
-
-        size_t file_index = pic_file_count;
-        size_t item_start = file_list_html_length;
-        if (item_start + 96 >= sizeof(file_list_html)) {
-            ++omitted_pic_file_count;
-            continue;
-        }
-        snprintf(pic_filenames[file_index], sizeof(pic_filenames[file_index]),
-                 "%s", info.fname);
-        append_text(file_list_html, sizeof(file_list_html),
-                    &file_list_html_length,
-                    "<li class=\"file-item\"><div class=\"file-meta\">"
-                    "<strong class=\"file-name\">");
-        append_escaped_html(file_list_html, sizeof(file_list_html),
-                            &file_list_html_length,
-                            pic_filenames[file_index]);
-        append_text(file_list_html, sizeof(file_list_html),
-                    &file_list_html_length,
-                    "</strong><span class=\"file-size\">%llu bytes</span>"
-                    "</div><div class=\"file-actions\">",
-                    (unsigned long long)info.fsize);
-        if (is_bmp_filename(pic_filenames[file_index])) {
-            append_text(file_list_html, sizeof(file_list_html),
-                        &file_list_html_length,
-                        "<button class=\"preview-button\" type=\"button\" "
-                        "data-preview-id=\"%u\" data-preview-generation=\"%lu\">"
-                        "Preview</button>",
-                        (unsigned int)file_index,
-                        (unsigned long)pic_file_generation);
-        } else {
-            append_text(file_list_html, sizeof(file_list_html),
-                        &file_list_html_length,
-                        "<span class=\"file-unavailable\">BMP preview only</span>");
-        }
-        append_text(file_list_html, sizeof(file_list_html),
-                    &file_list_html_length,
-                    "<form class=\"delete-form\" action=\"/delete_image.cgi\" "
-                    "method=\"get\"><input type=\"hidden\" name=\"id\" "
-                    "value=\"%u\"><input type=\"hidden\" name=\"generation\" "
-                    "value=\"%lu\"><button class=\"delete-button\" "
-                    "type=\"submit\">Remove</button></form></div></li>",
-                    (unsigned int)file_index,
-                    (unsigned long)pic_file_generation);
-
-        if (file_list_html_length >= sizeof(file_list_html) - 1 ||
-            file_list_html_length + 96 >= sizeof(file_list_html)) {
-            file_list_html_length = item_start;
-            file_list_html[file_list_html_length] = '\0';
-            ++omitted_pic_file_count;
-            continue;
-        }
-        ++pic_file_count;
-    }
-
-    FRESULT close_result = f_closedir(&directory);
-    if (result != FR_OK) {
-        LOG_ERROR("Unable to read the /pic folder (%d)", result);
-        snprintf(file_action_result, sizeof(file_action_result),
-                 "Unable to finish reading the /pic folder.");
-        append_text(file_list_html, sizeof(file_list_html),
-                    &file_list_html_length,
-                    "<li class=\"empty\">Unable to finish reading /pic.</li>");
-    }
-    if (close_result != FR_OK) {
-        LOG_ERROR("Unable to close the /pic folder (%d)", close_result);
-        snprintf(file_action_result, sizeof(file_action_result),
-                 "Unable to close the /pic folder.");
-    }
+    bool pic_ok = append_image_directory_listing(
+        "0:/pic", "/pic", false, false, file_list_html,
+        sizeof(file_list_html), &file_list_html_length, pic_filenames,
+        &pic_file_count, &omitted_pic_file_count);
+    bool hidden_ok = append_image_directory_listing(
+        "0:/pic_hidden", "/pic_hidden", true, true, hidden_file_list_html,
+        sizeof(hidden_file_list_html), &hidden_file_list_html_length,
+        hidden_filenames, &hidden_file_count, &omitted_hidden_file_count);
     bool unmounted = unmount_web_sd_card(card, mounted_here);
     if (!unmounted) {
         snprintf(file_action_result, sizeof(file_action_result),
-                 "The SD card could not be unmounted after reading /pic.");
+                 "The SD card could not be unmounted after reading image folders.");
     }
-
-    if (pic_file_count == 0 && omitted_pic_file_count == 0 &&
-        result == FR_OK) {
-        append_text(file_list_html, sizeof(file_list_html),
-                    &file_list_html_length,
-                    "<li class=\"empty\">No files found in /pic.</li>");
-    }
-    if (omitted_pic_file_count > 0) {
-        append_text(file_list_html, sizeof(file_list_html),
-                    &file_list_html_length,
-                    "<li class=\"note\">%u additional file(s) omitted.</li>",
-                    omitted_pic_file_count);
-    }
-    return result == FR_OK && close_result == FR_OK && unmounted;
+    return pic_ok && hidden_ok && unmounted;
 }
 
 static void finish_scan(void) {
@@ -813,13 +1110,43 @@ static u16_t ssi_handler(int index, char *insert, int insert_length
         return (u16_t)written;
     }
 
-    if (index != 0 && index != 5) {
+    if (index == 11) {
+        int written = snprintf(insert, (size_t)insert_length, "%s",
+                               config_get_dashboard_enabled() ? "checked" : "");
+        if (written < 0) {
+            return 0;
+        }
+        if (written >= insert_length) {
+            return (u16_t)(insert_length - 1);
+        }
+        return (u16_t)written;
+    }
+
+    if (index == 12) {
+        int written = snprintf(insert, (size_t)insert_length, "%u",
+                               (unsigned int)config_get_dashboard_images_per_display());
+        if (written < 0) {
+            return 0;
+        }
+        if (written >= insert_length) {
+            return (u16_t)(insert_length - 1);
+        }
+        return (u16_t)written;
+    }
+
+    if (index != 0 && index != 5 && index != 10) {
         return 0;
     }
 
-    const char *results = index == 0 ? displayed_results : file_list_html;
-    size_t results_length =
-        index == 0 ? displayed_results_length : file_list_html_length;
+    const char *results = displayed_results;
+    size_t results_length = displayed_results_length;
+    if (index == 5) {
+        results = file_list_html;
+        results_length = file_list_html_length;
+    } else if (index == 10) {
+        results = hidden_file_list_html;
+        results_length = hidden_file_list_html_length;
+    }
 
 #if LWIP_HTTPD_SSI_MULTIPART
     size_t offset = current_tag_part;
@@ -1026,8 +1353,8 @@ static const char *images_page_cgi_handler(int index, int parameter_count,
     (void)parameter_values;
 
     snprintf(file_action_result, sizeof(file_action_result),
-             "Files in the SD-card /pic folder.");
-    build_pic_file_list();
+             "Manage images to display and images not to display.");
+    build_image_file_lists();
     return "/images.shtml";
 }
 
@@ -1085,7 +1412,7 @@ static const char *delete_image_cgi_handler(int index, int parameter_count,
         generation != pic_file_generation || id >= pic_file_count) {
         snprintf(file_action_result, sizeof(file_action_result),
                  "That file is no longer available. Reload the page and try again.");
-        build_pic_file_list();
+        build_image_file_lists();
         return "/images.shtml";
     }
 
@@ -1093,6 +1420,7 @@ static const char *delete_image_cgi_handler(int index, int parameter_count,
     snprintf(filename, sizeof(filename), "%s", pic_filenames[id]);
     sd_card_t *card = NULL;
     bool mounted_here = false;
+    bool thumbnail_cleanup_failed = false;
     FRESULT result = mount_web_sd_card(&card, &mounted_here);
     if (result == FR_OK && pic_filename_is_safe(filename)) {
         char path[FF_LFN_BUF + 8];
@@ -1101,6 +1429,23 @@ static const char *delete_image_cgi_handler(int index, int parameter_count,
             result = FR_INVALID_NAME;
         } else {
             result = f_unlink(path);
+            if (result == FR_OK && is_bmp_filename(filename)) {
+                char thumbnail_path[THUMBNAIL_PATH_CAPACITY];
+                if (!build_thumbnail_path(filename, thumbnail_path,
+                                          sizeof(thumbnail_path))) {
+                    LOG_ERROR("Unable to build thumbnail path for %s",
+                              filename);
+                    thumbnail_cleanup_failed = true;
+                } else {
+                    FRESULT thumbnail_result = f_unlink(thumbnail_path);
+                    if (thumbnail_result != FR_OK &&
+                        thumbnail_result != FR_NO_FILE) {
+                        LOG_ERROR("Unable to remove cached thumbnail (%d)",
+                                  thumbnail_result);
+                        thumbnail_cleanup_failed = true;
+                    }
+                }
+            }
         }
     } else if (result == FR_OK) {
         result = FR_INVALID_NAME;
@@ -1109,7 +1454,9 @@ static const char *delete_image_cgi_handler(int index, int parameter_count,
     bool unmounted = unmount_web_sd_card(card, mounted_here);
     if (result == FR_OK) {
         snprintf(file_action_result, sizeof(file_action_result),
-                 "File removed from /pic.");
+                 thumbnail_cleanup_failed
+                     ? "File removed from /pic, but thumbnail cleanup failed."
+                     : "File removed from /pic.");
     } else {
         LOG_ERROR("Unable to remove a file from /pic (%d)", result);
         snprintf(file_action_result, sizeof(file_action_result),
@@ -1119,17 +1466,150 @@ static const char *delete_image_cgi_handler(int index, int parameter_count,
         snprintf(file_action_result, sizeof(file_action_result),
                  "File operation finished, but the SD card could not be unmounted.");
     }
-    build_pic_file_list();
+    build_image_file_lists();
     return "/images.shtml";
 }
 
-static bool preview_id_from_uri(const char *uri, size_t *file_index) {
-    static const char prefix[] = "/preview/";
-    if (strncmp(uri, prefix, sizeof(prefix) - 1) != 0) {
+static const char *move_image_cgi_handler(int parameter_count,
+                                          char *parameter_names[],
+                                          char *parameter_values[],
+                                          bool hide) {
+    bool found_id = false;
+    bool found_generation = false;
+    bool valid_parameters = true;
+    uint32_t id = 0;
+    uint32_t generation = 0;
+
+    for (int i = 0; i < parameter_count; ++i) {
+        if (!parameter_names[i]) {
+            continue;
+        }
+        if (strcmp(parameter_names[i], "id") == 0) {
+            if (found_id || !parse_decimal_id(parameter_values[i], &id)) {
+                valid_parameters = false;
+                break;
+            }
+            found_id = true;
+        } else if (strcmp(parameter_names[i], "generation") == 0) {
+            if (found_generation ||
+                !parse_decimal_id(parameter_values[i], &generation)) {
+                valid_parameters = false;
+                break;
+            }
+            found_generation = true;
+        }
+    }
+
+    size_t file_count = hide ? pic_file_count : hidden_file_count;
+    if (!found_id || !found_generation || !valid_parameters ||
+        generation != pic_file_generation || id >= file_count) {
+        snprintf(file_action_result, sizeof(file_action_result),
+                 "That file is no longer available. Reload the page and try again.");
+        build_image_file_lists();
+        return "/images.shtml";
+    }
+
+    char filename[FF_LFN_BUF + 1];
+    snprintf(filename, sizeof(filename), "%s",
+             hide ? pic_filenames[id] : hidden_filenames[id]);
+    sd_card_t *card = NULL;
+    bool mounted_here = false;
+    FRESULT result = mount_web_sd_card(&card, &mounted_here);
+    if (result == FR_OK && pic_filename_is_safe(filename)) {
+        char source_path[FF_LFN_BUF + 16];
+        char destination_path[FF_LFN_BUF + 16];
+        const char *source_directory = hide ? "pic" : "pic_hidden";
+        const char *destination_directory = hide ? "pic_hidden" : "pic";
+        int source_length =
+            snprintf(source_path, sizeof(source_path), "0:/%s/%s",
+                     source_directory, filename);
+        int destination_length =
+            snprintf(destination_path, sizeof(destination_path), "0:/%s/%s",
+                     destination_directory, filename);
+        if (source_length < 0 ||
+            (size_t)source_length >= sizeof(source_path) ||
+            destination_length < 0 ||
+            (size_t)destination_length >= sizeof(destination_path)) {
+            result = FR_INVALID_NAME;
+        } else {
+            if (hide) {
+                result = f_mkdir("0:/pic_hidden");
+                if (result == FR_EXIST) {
+                    FILINFO directory_info = {0};
+                    result = f_stat("0:/pic_hidden", &directory_info);
+                    if (result == FR_OK &&
+                        !(directory_info.fattrib & AM_DIR)) {
+                        result = FR_INVALID_NAME;
+                    }
+                }
+            }
+            if (result == FR_OK) {
+                result = f_rename(source_path, destination_path);
+                if (result == FR_OK) {
+                    LOG_INFO("Moved image %s from /%s to /%s", filename,
+                             source_directory, destination_directory);
+                }
+            }
+        }
+    } else if (result == FR_OK) {
+        result = FR_INVALID_NAME;
+    }
+
+    bool unmounted = unmount_web_sd_card(card, mounted_here);
+    if (result == FR_OK) {
+        int index_result = config_save_pic_index(1);
+        if (index_result != 0) {
+            LOG_ERROR("Image moved, but the gallery index could not be reset");
+            snprintf(file_action_result, sizeof(file_action_result),
+                     "Image moved, but the gallery index could not be reset.");
+        } else {
+            snprintf(file_action_result, sizeof(file_action_result),
+                     hide ? "Image moved to /pic_hidden."
+                          : "Image moved to /pic.");
+        }
+    } else if (result == FR_EXIST) {
+        LOG_ERROR("Unable to move a file because the destination exists (%d)",
+                  result);
+        snprintf(file_action_result, sizeof(file_action_result),
+                 "A file with that name already exists in the destination folder.");
+    } else {
+        LOG_ERROR("Unable to move a file %s its image folder (%d)",
+                  hide ? "from" : "back to", result);
+        snprintf(file_action_result, sizeof(file_action_result),
+                 "Could not move that file. SD-card error %d.", result);
+    }
+    if (!unmounted) {
+        snprintf(file_action_result, sizeof(file_action_result),
+                 "File operation finished, but the SD card could not be unmounted.");
+    }
+    build_image_file_lists();
+    return "/images.shtml";
+}
+
+static const char *hide_image_cgi_handler(int index, int parameter_count,
+                                          char *parameter_names[],
+                                          char *parameter_values[]) {
+    (void)index;
+    return move_image_cgi_handler(parameter_count, parameter_names,
+                                  parameter_values, true);
+}
+
+static const char *show_image_cgi_handler(int index, int parameter_count,
+                                          char *parameter_names[],
+                                          char *parameter_values[]) {
+    (void)index;
+    return move_image_cgi_handler(parameter_count, parameter_names,
+                                  parameter_values, false);
+}
+
+static bool indexed_bmp_id_from_uri(const char *uri, const char *prefix,
+                                    size_t file_count, size_t *file_index) {
+    size_t prefix_length = strlen(prefix);
+    if (strncmp(uri, prefix, prefix_length) != 0) {
         return false;
     }
 
-    const char *separator = uri + sizeof(prefix) - 1;
+    const char *separator = uri + prefix_length;
     const char *dash = strchr(separator, '-');
     if (!dash || dash == separator || (size_t)(dash - separator) > 10) {
         return false;
@@ -1152,11 +1632,28 @@ static bool preview_id_from_uri(const char *uri, size_t *file_index) {
     if (!parse_decimal_id(generation_text, &generation) ||
         !parse_decimal_id(index_text, &parsed_index) ||
         generation != pic_file_generation ||
-        parsed_index >= pic_file_count) {
+        parsed_index >= file_count) {
         return false;
     }
     *file_index = parsed_index;
     return true;
+}
+
+static bool thumbnail_id_from_uri(const char *uri, size_t *file_index,
+                                  bool *hidden) {
+    static const char visible_prefix[] = "/thumbnail/";
+    static const char hidden_prefix[] = "/thumbnail_hidden/";
+    if (indexed_bmp_id_from_uri(uri, visible_prefix, pic_file_count,
+                                file_index)) {
+        *hidden = false;
+        return true;
+    }
+    if (indexed_bmp_id_from_uri(uri, hidden_prefix, hidden_file_count,
+                                file_index)) {
+        *hidden = true;
+        return true;
+    }
+    return false;
 }
 
 static void release_web_file(web_file_t *web_file) {
@@ -1181,9 +1678,20 @@ int fs_open_custom(struct fs_file *file, const char *name) {
     bool palette_file =
         strcmp(name, "/tools/E-PAPER-ACT/N-color.act") == 0;
     size_t file_index = 0;
-    if (!palette_file &&
-        (!preview_id_from_uri(name, &file_index) ||
-         !is_bmp_filename(pic_filenames[file_index]))) {
+    bool preview_file =
+        indexed_bmp_id_from_uri(name, "/preview/", pic_file_count,
+                                &file_index);
+    bool hidden_thumbnail = false;
+    bool thumbnail_file =
+        thumbnail_id_from_uri(name, &file_index, &hidden_thumbnail);
+    const char *image_filename =
+        hidden_thumbnail ? hidden_filenames[file_index]
+                         : pic_filenames[file_index];
+    if (!palette_file && !preview_file && !thumbnail_file) {
+        return 0;
+    }
+    if ((preview_file || thumbnail_file) &&
+        !is_bmp_filename(image_filename)) {
         return 0;
     }
 
@@ -1200,9 +1708,17 @@ int fs_open_custom(struct fs_file *file, const char *name) {
         return 0;
     }
 
-    char path[FF_LFN_BUF + 16];
+    char path[THUMBNAIL_PATH_CAPACITY];
     if (palette_file) {
         snprintf(path, sizeof(path), "0:/tools/E-PAPER-ACT/N-color.act");
+    } else if (thumbnail_file) {
+        const char *filename =
+            hidden_thumbnail ? hidden_filenames[file_index]
+                             : pic_filenames[file_index];
+        if (!build_thumbnail_path(filename, path, sizeof(path))) {
+            release_web_file(web_file);
+            return 0;
+        }
     } else {
         int path_length = snprintf(path, sizeof(path), "0:/pic/%s",
                                    pic_filenames[file_index]);
@@ -1229,7 +1745,7 @@ int fs_open_custom(struct fs_file *file, const char *name) {
             release_web_file(web_file);
             return 0;
         }
-    } else {
+    } else if (preview_file) {
         uint8_t signature[2];
         UINT bytes_read = 0;
         result = f_read(&web_file->file, signature, sizeof(signature),
@@ -1239,6 +1755,22 @@ int fs_open_custom(struct fs_file *file, const char *name) {
             file_size < 54 || file_size > INT_MAX ||
             f_lseek(&web_file->file, 0) != FR_OK) {
             LOG_ERROR("The selected file is not a readable BMP preview");
+            release_web_file(web_file);
+            return 0;
+        }
+    } else {
+        uint8_t signature[BMP_HEADER_SIZE];
+        UINT bytes_read = 0;
+        result = f_read(&web_file->file, signature, sizeof(signature),
+                        &bytes_read);
+        if (result != FR_OK || bytes_read != sizeof(signature) ||
+            signature[0] != 'B' || signature[1] != 'M' ||
+            file_size < BMP_HEADER_SIZE ||
+            file_size > BMP_HEADER_SIZE +
+                            ((THUMBNAIL_MAX_WIDTH * 3u + 3u) & ~3u) *
+                                THUMBNAIL_MAX_HEIGHT ||
+            f_lseek(&web_file->file, 0) != FR_OK) {
+            LOG_ERROR("The selected thumbnail is not a readable BMP");
             release_web_file(web_file);
             return 0;
         }
@@ -1444,6 +1976,29 @@ static bool create_upload_file(const char *filename) {
             return false;
         }
 
+        if (!image_upload.raw) {
+            char hidden_path[UPLOAD_PATH_CAPACITY];
+            int hidden_path_length =
+                snprintf(hidden_path, sizeof(hidden_path),
+                         "0:/pic_hidden/%s", candidate);
+            if (hidden_path_length < 0 ||
+                (size_t)hidden_path_length >= sizeof(hidden_path)) {
+                set_upload_result("The image filename is too long.");
+                return false;
+            }
+            FILINFO hidden_info = {0};
+            FRESULT hidden_result = f_stat(hidden_path, &hidden_info);
+            if (hidden_result == FR_OK) {
+                continue;
+            }
+            if (hidden_result != FR_NO_FILE && hidden_result != FR_NO_PATH) {
+                LOG_ERROR("Unable to check hidden image filename (%d)",
+                          hidden_result);
+                set_upload_result("Unable to check image names on the SD card.");
+                return false;
+            }
+        }
+
         FRESULT result = f_open(&image_upload.file, image_upload.path,
                                 FA_CREATE_NEW | FA_WRITE);
         if (result == FR_OK) {
@@ -1584,6 +2139,7 @@ err_t httpd_post_receive_data(void *connection, struct pbuf *p) {
 static void finish_image_upload(void) {
     bool success = image_upload.active && !image_upload.failed &&
                    image_upload.received_size == image_upload.expected_size;
+    bool thumbnail_failed = false;
     char filename[UPLOAD_PATH_CAPACITY] = {0};
     if (success) {
         const char *stored_name = strrchr(image_upload.path, '/');
@@ -1600,6 +2156,21 @@ static void finish_image_upload(void) {
         image_upload.failed = true;
     }
 
+    if (success) {
+        FRESULT result = f_close(&image_upload.file);
+        image_upload.file_open = false;
+        if (result != FR_OK) {
+            LOG_ERROR("Unable to close uploaded image (%d)", result);
+            image_upload.failed = true;
+            success = false;
+        }
+    }
+    if (success && !image_upload.raw &&
+        !generate_image_thumbnail(filename)) {
+        thumbnail_failed = true;
+        success = false;
+    }
+
     close_upload_storage(!success);
     if (image_upload.failed) {
         success = false;
@@ -1612,7 +2183,10 @@ static void finish_image_upload(void) {
             filename);
         LOG_INFO("Saved uploaded image to %s: %s", directory, filename);
     } else if (image_upload.active) {
-        set_upload_result("Image upload failed. Check the SD card before retrying.");
+        set_upload_result(
+            thumbnail_failed && !image_upload.failed
+                ? "Thumbnail generation failed; the converted BMP was removed."
+                : "Image upload failed. Check the SD card before retrying.");
     }
 
     image_upload.active = false;
@@ -1802,14 +2376,40 @@ static bool handle_join_request(char *selected_ssid, size_t ssid_capacity,
     return true;
 }
 
+static bool parse_uint32_value(const char *text, uint32_t *value)
+{
+    if (text == NULL || text[0] == '\0' || value == NULL) {
+        return false;
+    }
+
+    uint32_t parsed = 0;
+    for (const char *digit = text; *digit != '\0'; ++digit) {
+        if (*digit < '0' || *digit > '9') {
+            return false;
+        }
+        uint32_t next = (uint32_t)(*digit - '0');
+        if (parsed > (UINT32_MAX - next) / 10u) {
+            return false;
+        }
+        parsed = parsed * 10u + next;
+    }
+
+    *value = parsed;
+    return true;
+}
+
 static const char *settings_cgi_handler(int index, int parameter_count,
                                         char *parameter_names[],
                                         char *parameter_values[]) {
     (void)index;
 
     bool found_secs = false;
+    bool found_images_per_display = false;
+    bool found_dashboard_enabled = false;
+    bool dashboard_enabled = false;
     bool valid = true;
     uint32_t secs = 0;
+    uint32_t images_per_display = 0;
 
     for (int i = 0; i < parameter_count && valid; ++i) {
         if (!parameter_names[i]) {
@@ -1822,23 +2422,34 @@ static const char *settings_cgi_handler(int index, int parameter_count,
                 break;
             }
             found_secs = true;
-            for (const char *d = parameter_values[i]; *d != '\0'; ++d) {
-                if (*d < '0' || *d > '9') {
-                    valid = false;
-                    break;
-                }
-                uint32_t next = (uint32_t)(*d - '0');
-                if (secs > (86400u - next) / 10u) {
-                    secs = 86400u;
-                    while (*(d + 1) != '\0') { ++d; }
-                    break;
-                }
-                secs = secs * 10u + next;
+            if (!parse_uint32_value(parameter_values[i], &secs)) {
+                valid = false;
+            } else if (secs > 86400u) {
+                secs = 86400u;
             }
+        } else if (strcmp(parameter_names[i], "dashboard_enabled") == 0) {
+            if (found_dashboard_enabled || parameter_values[i] == NULL ||
+                strcmp(parameter_values[i], "1") != 0) {
+                valid = false;
+                break;
+            }
+            found_dashboard_enabled = true;
+            dashboard_enabled = true;
+        } else if (strcmp(parameter_names[i],
+                          "dashboard_images_per_display") == 0) {
+            if (found_images_per_display || parameter_values[i] == NULL ||
+                parameter_values[i][0] == '\0') {
+                valid = false;
+                break;
+            }
+            found_images_per_display = true;
+            valid = parse_uint32_value(parameter_values[i],
+                                       &images_per_display);
         }
     }
 
-    if (!found_secs || !valid || secs < 1u) {
+    if (!found_secs || !found_images_per_display || !valid || secs < 1u ||
+        images_per_display == 0) {
         return "/index.shtml";
     }
     if (secs > 86400u) {
@@ -1847,6 +2458,8 @@ static const char *settings_cgi_handler(int index, int parameter_count,
 
     if (!settings_save_requested) {
         settings_sleep_interval_s = secs;
+        settings_dashboard_enabled = dashboard_enabled;
+        settings_dashboard_images_per_display = images_per_display;
         settings_save_requested = true;
     }
     return "/index.shtml";
@@ -1891,14 +2504,19 @@ static bool serve_scan_page(char *selected_ssid, size_t ssid_capacity,
             }
         }
 
-        /* Handle gallery sleep-interval save requests. */
+        /* Handle Gallery and Dashboard settings save requests. */
         if (settings_save_requested) {
             settings_save_requested = false;
-            if (config_save_sleep_interval_s(settings_sleep_interval_s) == 0) {
-                LOG_INFO("Gallery sleep interval updated to %u s",
-                         (unsigned int)settings_sleep_interval_s);
+            if (config_save_gallery_settings(
+                    settings_sleep_interval_s,
+                    settings_dashboard_enabled ? 1 : 0,
+                    settings_dashboard_images_per_display) == 0) {
+                LOG_INFO("Saved Gallery settings: sleep %u s, Dashboard %s every %u pictures",
+                         (unsigned int)settings_sleep_interval_s,
+                         settings_dashboard_enabled ? "on" : "off",
+                         (unsigned int)settings_dashboard_images_per_display);
             } else {
-                LOG_ERROR("Failed to save gallery sleep interval");
+                LOG_ERROR("Failed to save Gallery and Dashboard settings");
             }
         }
 
@@ -1965,6 +2583,8 @@ bool wifi_ap_scan_wait_for_client(char *selected_ssid, size_t ssid_capacity,
     ap_should_stop = false;
     settings_save_requested = false;
     settings_sleep_interval_s = 0;
+    settings_dashboard_enabled = false;
+    settings_dashboard_images_per_display = 0;
 
     if (cyw43_arch_init()) {
         LOG_ERROR("Failed to initialize Wi-Fi; continuing normal startup");
@@ -1992,8 +2612,6 @@ bool wifi_ap_scan_wait_for_client(char *selected_ssid, size_t ssid_capacity,
                     (ip_addr_t *)&gateway);
 
     LOG_INFO("Temporary access point started");
-    LOG_INFO("SSID: %s", AP_SSID);
-    LOG_INFO("Password: %s", AP_PASSWORD);
 
     char ap_ip[IP4ADDR_STRLEN_MAX];
     ip4addr_ntoa_r(netif_ip4_addr(&cyw43_state.netif[CYW43_ITF_AP]),

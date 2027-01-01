@@ -8,14 +8,19 @@
  *       ...
  *     ],
  *     "ntp_epoch": 0,
- *     "sleep_interval_s": 60
+ *     "sleep_interval_s": 60,
+ *     "dashboard_enabled": true,
+ *     "dashboard_images_per_display": 2,
+ *     "dashboard_images_since_display": 0,
+ *     "image_rotation_degrees": 0,
+ *     "pic_index": 1
  *   }
  *
  * The file is created with defaults if it does not exist.
  * saved_wifi entries with an empty password are silently skipped when loaded.
  */
 
-#include "json_sample.h"
+#include "configuration_manager.h"
 
 #include "ff.h"
 #include "f_util.h"
@@ -29,6 +34,16 @@
 #include <string>
 #include <vector>
 
+#ifndef GALLERY_DEFAULT_SLEEP_INTERVAL_S
+#error GALLERY_DEFAULT_SLEEP_INTERVAL_S must be provided by CMake
+#endif
+#ifndef GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY
+#error GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY must be provided by CMake
+#endif
+#ifndef GALLERY_DEFAULT_IMAGE_ROTATION_DEGREES
+#error GALLERY_DEFAULT_IMAGE_ROTATION_DEGREES must be provided by CMake
+#endif
+
 #define CONFIG_PATH          "0:/configuration.json"
 #define CONFIG_MAX_SIZE      (64u * 1024u)
 
@@ -39,7 +54,13 @@ struct saved_wifi_credential_t {
 
 static std::vector<saved_wifi_credential_t> saved_wifi_credentials;
 static time_t cached_ntp_epoch;
-static uint32_t cached_sleep_interval_s = 60u;
+static uint32_t cached_sleep_interval_s = GALLERY_DEFAULT_SLEEP_INTERVAL_S;
+static bool cached_dashboard_enabled = true;
+static uint32_t cached_dashboard_images_per_display =
+    GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY;
+static uint32_t cached_dashboard_images_since_display;
+static uint16_t cached_image_rotation_degrees =
+    GALLERY_DEFAULT_IMAGE_ROTATION_DEGREES;
 static int cached_pic_index = 1;
 static bool config_loaded;
 
@@ -124,8 +145,38 @@ static nlohmann::json build_config_doc(void)
         {"saved_wifi",       wifi_array},
         {"ntp_epoch",        static_cast<long long>(cached_ntp_epoch)},
         {"sleep_interval_s", static_cast<unsigned int>(cached_sleep_interval_s)},
+        {"dashboard_enabled", cached_dashboard_enabled},
+        {"dashboard_images_per_display",
+         static_cast<unsigned int>(cached_dashboard_images_per_display)},
+        {"dashboard_images_since_display",
+         static_cast<unsigned int>(cached_dashboard_images_since_display)},
+        {"image_rotation_degrees",
+         static_cast<unsigned int>(cached_image_rotation_degrees)},
         {"pic_index",        cached_pic_index}
     };
+}
+
+static int persist_current_config(void)
+{
+    if (!config_loaded) {
+        LOG_ERROR("Cannot persist configuration before it is loaded");
+        return -1;
+    }
+
+    sd_card_t *card = sd_get_by_num(0);
+    if (card == nullptr) {
+        LOG_ERROR("No SD card is configured");
+        return -1;
+    }
+
+    FRESULT result = mount_card(card);
+    if (result != FR_OK) {
+        LOG_ERROR("f_mount error: %s (%d)", FRESULT_str(result), result);
+        return -1;
+    }
+
+    const nlohmann::json doc = build_config_doc();
+    return unmount_card(card, write_config(card, doc));
 }
 
 /* ------------------------------------------------------------------ */
@@ -136,7 +187,12 @@ int config_init(void)
 {
     saved_wifi_credentials.clear();
     cached_ntp_epoch = 0;
-    cached_sleep_interval_s = 60u;
+    cached_sleep_interval_s = GALLERY_DEFAULT_SLEEP_INTERVAL_S;
+    cached_dashboard_enabled = true;
+    cached_dashboard_images_per_display =
+        GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY;
+    cached_dashboard_images_since_display = 0;
+    cached_image_rotation_degrees = GALLERY_DEFAULT_IMAGE_ROTATION_DEGREES;
     cached_pic_index = 1;
     config_loaded = false;
 
@@ -269,6 +325,48 @@ int config_init(void)
             cached_sleep_interval_s = s;
             LOG_INFO("Loaded gallery sleep interval %u s from %s",
                      (unsigned int)s, CONFIG_PATH);
+        }
+    }
+
+    /* ---- Load Dashboard settings ---- */
+    if (doc.contains("dashboard_enabled") &&
+        doc["dashboard_enabled"].is_boolean()) {
+        cached_dashboard_enabled = doc["dashboard_enabled"].get<bool>();
+    }
+    if (doc.contains("dashboard_images_per_display") &&
+        doc["dashboard_images_per_display"].is_number_unsigned()) {
+        uint64_t images_per_display =
+            doc["dashboard_images_per_display"].get<uint64_t>();
+        if (images_per_display > 0 && images_per_display <= UINT32_MAX) {
+            cached_dashboard_images_per_display =
+                static_cast<uint32_t>(images_per_display);
+        }
+    }
+    if (doc.contains("dashboard_images_since_display") &&
+        doc["dashboard_images_since_display"].is_number_unsigned()) {
+        uint64_t images_since_display =
+            doc["dashboard_images_since_display"].get<uint64_t>();
+        if (images_since_display <= UINT32_MAX) {
+            cached_dashboard_images_since_display =
+                static_cast<uint32_t>(images_since_display);
+        }
+    }
+
+    /* ---- Load image rotation ---- */
+    if (doc.contains("image_rotation_degrees")) {
+        const auto &degrees_value = doc["image_rotation_degrees"];
+        if (degrees_value.is_number_unsigned()) {
+            uint64_t degrees = degrees_value.get<uint64_t>();
+            if (degrees == 0 || degrees == 180) {
+                cached_image_rotation_degrees =
+                    static_cast<uint16_t>(degrees);
+            } else {
+                LOG_ERROR("Invalid image_rotation_degrees in %s; using default",
+                          CONFIG_PATH);
+            }
+        } else {
+            LOG_ERROR("Invalid image_rotation_degrees in %s; using default",
+                      CONFIG_PATH);
         }
     }
 
@@ -490,6 +588,105 @@ int config_save_sleep_interval_s(uint32_t seconds)
                  (unsigned int)seconds, CONFIG_PATH);
     }
     return unmount_card(card, write_result);
+}
+
+int config_get_dashboard_enabled(void)
+{
+    return cached_dashboard_enabled ? 1 : 0;
+}
+
+uint32_t config_get_dashboard_images_per_display(void)
+{
+    return cached_dashboard_images_per_display;
+}
+
+uint32_t config_get_dashboard_images_since_display(void)
+{
+    return cached_dashboard_images_since_display;
+}
+
+uint16_t config_get_image_rotation_degrees(void)
+{
+    return cached_image_rotation_degrees;
+}
+
+int config_save_gallery_settings(uint32_t sleep_interval_s,
+                                 int dashboard_enabled,
+                                 uint32_t images_per_display)
+{
+    if (sleep_interval_s < 1u || sleep_interval_s > 86400u ||
+        (dashboard_enabled != 0 && dashboard_enabled != 1) ||
+        images_per_display == 0) {
+        LOG_ERROR("Refusing invalid Gallery or Dashboard settings");
+        return -1;
+    }
+    if (!config_loaded) {
+        LOG_ERROR("Cannot save Gallery settings before configuration is loaded");
+        return -1;
+    }
+
+    bool dashboard_settings_changed =
+        cached_dashboard_enabled != (dashboard_enabled != 0) ||
+        cached_dashboard_images_per_display != images_per_display;
+    cached_sleep_interval_s = sleep_interval_s;
+    cached_dashboard_enabled = dashboard_enabled != 0;
+    cached_dashboard_images_per_display = images_per_display;
+    if (dashboard_settings_changed) {
+        cached_dashboard_images_since_display = 0;
+    }
+
+    int result = persist_current_config();
+    if (result == 0) {
+        LOG_INFO("Saved gallery and Dashboard settings");
+    }
+    return result;
+}
+
+int config_save_image_rotation_degrees(uint32_t degrees)
+{
+    if (degrees != 0 && degrees != 180) {
+        LOG_ERROR("Refusing invalid image rotation %u degrees",
+                  static_cast<unsigned int>(degrees));
+        return -1;
+    }
+    if (!config_loaded) {
+        LOG_ERROR("Cannot save image rotation before configuration is loaded");
+        return -1;
+    }
+
+    cached_image_rotation_degrees = static_cast<uint16_t>(degrees);
+    int result = persist_current_config();
+    if (result == 0) {
+        LOG_INFO("Saved image rotation %u degrees",
+                 static_cast<unsigned int>(degrees));
+    }
+    return result;
+}
+
+int config_record_displayed_picture(int next_pic_index)
+{
+    if (next_pic_index < 1) {
+        next_pic_index = 1;
+    }
+
+    cached_pic_index = next_pic_index;
+    if (cached_dashboard_enabled &&
+        cached_dashboard_images_since_display <
+            cached_dashboard_images_per_display) {
+        ++cached_dashboard_images_since_display;
+    }
+
+    return persist_current_config();
+}
+
+int config_reset_dashboard_progress(void)
+{
+    if (cached_dashboard_images_since_display == 0) {
+        return 0;
+    }
+
+    cached_dashboard_images_since_display = 0;
+    return persist_current_config();
 }
 
 int config_get_pic_index(void)

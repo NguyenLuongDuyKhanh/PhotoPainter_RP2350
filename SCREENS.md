@@ -1,6 +1,9 @@
 # PhotoPainter Screens
 
 The firmware displays three distinct screens on the 7.3-inch 7-color e-paper panel (800 × 480 px).
+The rotation configured by `gallery.default_image_rotation_degrees` in
+`firmware.json`, or overridden by `image_rotation_degrees` in
+`configuration.json`, applies to all three screens.
 
 ---
 
@@ -26,7 +29,7 @@ The user scans the left QR code to join the AP, then scans or types the right QR
 
 ## Dashboard
 
-**When it appears:** after a successful NTP time sync, once per boot cycle, displayed for `NTP_CLOCK_HOLD_MS` (60 seconds) before the firmware moves on to the Gallery.
+**When it appears:** when enabled, after the configured number of successfully displayed Gallery pictures. The default cadence is set by `gallery.default_dashboard_images_per_display` in `firmware.json`; the Home page can override it in `configuration.json`. It remains visible for the configured Gallery sleep interval before the next Gallery wake.
 
 The screen is drawn by `display_ntp_clock()` in `lib/GUI/lvgl_clock.c`. It uses LVGL to render the current time, adjusted to Vietnam time (UTC+7), on a white background with the Montserrat 48 font centered on the panel.
 
@@ -35,13 +38,15 @@ The screen is drawn by `display_ntp_clock()` in `lib/GUI/lvgl_clock.c`. It uses 
 - White background, full panel.
 - Current time in `HH:MM` format, black text, centered.
 
-The Dashboard is skipped entirely if NTP sync fails.
+The AON clock keeps time between Gallery wakes after NTP synchronization. If
+the clock has never been set by NTP, the scheduled Dashboard turn is skipped
+and Gallery continues.
 
 ---
 
 ## Gallery
 
-**When it appears:** after the Dashboard (or immediately after boot if NTP sync failed), as the final step of every wake cycle.
+**When it appears:** on each Gallery wake unless a scheduled Dashboard turn is due and the AON clock is valid. Displaying a Dashboard turn does not advance the image index; the next wake resumes the Gallery rotation.
 
 The screen is driven by `run_display()` in `main.c`, which calls `EPD_7in3f_display_BMP()` (`examples/EPD_7in3f_test.c`). That function mounts the SD card, loads the next BMP file from the rotation list built by `setFilePath()`, and pushes it to the display.
 

@@ -132,6 +132,7 @@ code { color: #858e97; font-family: ui-monospace, SFMono-Regular, Menlo, monospa
 .file-meta { display: flex; min-width: 0; flex-direction: column; }
 .file-name { overflow-wrap: anywhere; font-weight: 650; }
 .file-size, .file-unavailable { color: var(--muted); font-size: 12px; }
+.image-thumbnail { width: 120px; height: 72px; flex: 0 0 auto; object-fit: contain; border: 1px solid var(--line); background: #fff; }
 .file-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; }
 .file-actions form { margin: 0; }
 .file-actions button, .secondary-button {
@@ -359,6 +360,49 @@ code { color: #858e97; font-family: ui-monospace, SFMono-Regular, Menlo, monospa
     font-size: 15px;
 }
 .settings-input:focus { outline: 2px solid var(--green-dark); outline-offset: 0; }
+.settings-toggle {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    margin: 18px 0;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.settings-toggle input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+}
+.settings-toggle-track {
+    position: relative;
+    width: 42px;
+    height: 24px;
+    border-radius: 12px;
+    background: #aab3bc;
+    transition: background .15s ease;
+}
+.settings-toggle-track::after {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    content: "";
+    transition: transform .15s ease;
+}
+.settings-toggle input:checked + .settings-toggle-track { background: var(--green); }
+.settings-toggle input:checked + .settings-toggle-track::after { transform: translateX(18px); }
+.settings-toggle input:focus-visible + .settings-toggle-track {
+    outline: 2px solid var(--green-dark);
+    outline-offset: 2px;
+}
+.settings-submit-row { margin-top: 18px; }
 .settings-save {
     padding: 8px 14px;
     border: 0;

@@ -35,14 +35,16 @@ After OTA completes or fails, the firmware continues the normal NTP clock and ph
 
 ### Firmware versioning
 
-The version is defined once in `firmware.json` as `{"version": "X.Y.Z"}`. CMake reads this at configure time and compiles `FIRMWARE_VERSION` as a string into the binary. Do not hardcode version strings anywhere else.
+The version is defined once in `firmware.json` as a `version` field such as `"version": "X.Y.Z"`. CMake reads this at configure time and compiles `FIRMWARE_VERSION` as a string into the binary. The file also contains build configuration such as `wifi` and `ota`. Do not hardcode version strings anywhere else.
 
 To release a new version:
 1. Update `version` in `firmware.json`.
 2. Commit the change.
 3. Push a matching `vX.Y.Z` tag.
 
-The GitHub Actions workflow builds for `pico2_w` and publishes `epd.uf2`, `ota-manifest.json` (board, version, size, SHA-256), and `ota-partition-table.uf2` to the release. The firmware uses `releases/latest/download` URLs defined in `lib/pico_w/wifi/ota_release/ota_update.c`.
+The GitHub Actions workflow builds for `pico2_w` and publishes `epd.uf2`, `ota-manifest.json` (board, version, size, SHA-256), and `ota-partition-table.uf2` to the release. The firmware uses `ota.repository` from `firmware.json`. CMake validates the
+owner/repository format and compiles `releases/latest/download` URLs for the
+manifest and firmware.
 
 Do not publish a release tag without hardware-testing the full OTA flow: network download, SHA-256 verification, flash write, readback, TBYB reboot, confirmation, and rollback on a failed confirmation.
 

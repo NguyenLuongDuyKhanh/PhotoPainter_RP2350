@@ -2,7 +2,8 @@
 
 The updater is an explicit action in the saved-network Wi-Fi page. It connects
 to the selected network, waits for NTP time, downloads the latest release from
-`NguyenLuongDuyKhanh/PhotoPainter_RP2350` over certificate-verified HTTPS, and
+the repository configured by `ota.repository` in `firmware.json` over
+certificate-verified HTTPS, and
 stages the UF2 on the SD card. It checks the manifest version, file size,
 SHA-256, RP2350 ARM-S UF2 block sequence, target addresses, and slot capacity
 before writing the inactive flash partition. It hashes the staged UF2 again
@@ -52,8 +53,10 @@ the boot ROM otherwise rolls back a try-before-you-buy image.
 
 ## Publishing releases
 
-Set `version` in `firmware.json`, commit the change, then push a matching
-`v<version>` tag (for example `v1.2.3`). A normal CMake build generates the
+Set `version` and `ota.repository` in `firmware.json`, commit the change, then
+push a matching `v<version>` tag (for example `v1.2.3`). CMake parses the
+repository at configure time and uses it to compile the latest-release manifest
+and firmware URLs. A normal CMake build generates the
 firmware, manifest, and bootstrap partition table in the root `release/`
 directory. A full default build (`cmake --build build`) includes these assets.
 To build only the firmware and release assets, without unrelated targets:
@@ -109,8 +112,8 @@ gh release delete v0.0.2 --yes --cleanup-tag
 ```
 
 The manifest and UF2 must be attached to the same GitHub release. The device
-uses the `releases/latest/download` URLs in
-[`ota_update.c`](../lib/pico_w/wifi/ota_release/ota_update.c).
+uses `releases/latest/download` URLs compiled by CMake from
+`ota.repository` in `firmware.json`.
 GitHub redirects these URLs to signed asset URLs; the updater supports those
 redirects and logs the failure stage without printing signed query parameters.
 

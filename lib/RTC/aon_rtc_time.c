@@ -12,6 +12,7 @@
 
 static uint32_t __persistent_data(run_count);
 static bool __persistent_data(aon_timer_started);
+static bool __persistent_data(aon_wall_clock_valid);
 static bool __persistent_data(gallery_mode_pending);
 
 bool rtc_set_system_time_from_ntp(time_t epoch)
@@ -29,7 +30,24 @@ bool rtc_set_system_time_from_ntp(time_t epoch)
     }
 
     aon_timer_started = true;
+    aon_wall_clock_valid = true;
     LOG_INFO("AON timer set from NTP epoch %lld", (long long)epoch);
+    return true;
+}
+
+bool rtc_get_system_time(time_t *epoch)
+{
+    if (epoch == NULL || !aon_wall_clock_valid || !aon_timer_is_running()) {
+        return false;
+    }
+
+    struct timespec current_time;
+    if (!aon_timer_get_time(&current_time)) {
+        LOG_ERROR("Failed to read AON wall clock");
+        return false;
+    }
+
+    *epoch = current_time.tv_sec;
     return true;
 }
 

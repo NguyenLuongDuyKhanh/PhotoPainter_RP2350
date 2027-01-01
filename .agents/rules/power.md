@@ -2,7 +2,7 @@
 
 ### Low-power cycle
 
-At the end of each startup cycle, the firmware calls `rtc_timer_set()` in `lib/RTC/aon_rtc_time.c`, which then calls the RP2350-specific `low_power_pstate_for_ms()` for 60 seconds. P-state powers down the running system; the AON timer wakes it after the interval and the firmware restarts from initialization.
+At the end of each startup cycle, the firmware calls `rtc_timer_set()` in `lib/RTC/aon_rtc_time.c`, which then calls the RP2350-specific `low_power_pstate_for_ms()` for the configured Gallery sleep interval. P-state powers down the running system; the AON timer wakes it after the interval and the firmware restarts from initialization.
 
 `AWAKE_TIME_MS` defaults to 10,000 ms. Values below 10,000 ms still wait the remaining time to leave at least 10 seconds for a debugger to attach before entering low power.
 
@@ -12,9 +12,11 @@ If `low_power_pstate_for_ms()` returns instead of entering low power, the firmwa
 
 The RP2350 always-on (AON) timer persists through P-state sleep. The firmware uses it for two purposes:
 1. **Wall clock:** After a successful NTP sync, `rtc_set_system_time_from_ntp()` sets the AON timer to the UTC Unix epoch. The clock screen converts to the display timezone.
-2. **Relative delay:** When NTP has not been obtained, `rtc_timer_set()` starts the AON timer at zero (if not already running) to provide a valid baseline for the 60-second relative delay. Zero-based time is not a valid wall clock.
+2. **Relative delay:** When NTP has not been obtained, `rtc_timer_set()` starts the AON timer at zero (if not already running) to provide a valid baseline for the configured relative delay. Zero-based time is not a valid wall clock.
 
 The AON start flag is stored as persistent data so a previously synchronized timer is not reset during a low-power wake cycle. Check the persistent flag before calling `rtc_set_system_time_from_ntp()` to avoid overwriting a valid wall clock with a stale NTP response.
+The RTC module separately tracks whether the AON timer contains valid NTP wall
+time; `rtc_get_system_time()` does not treat a zero-based sleep timer as a clock.
 
 ### PCF85063 RTC
 

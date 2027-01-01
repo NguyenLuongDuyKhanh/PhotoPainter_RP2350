@@ -1,5 +1,5 @@
 #include "log.h"
-#include "json_sample.h"
+#include "Configuration/configuration_manager.h"
 
 #include "ff.h"
 #include "hw_config.h"
@@ -323,7 +323,10 @@ int log_start(void)
 
     logger_active = 1;
     if (config_init() != 0) {
-        printf("[WARN ] [logger] Could not load configuration.json\n");
+        printf("[WARN ] [logger] Could not load configuration.json; retrying\n");
+        if (config_init() != 0) {
+            printf("[ERROR] [logger] Could not load configuration.json after retry\n");
+        }
     }
     load_cached_ntp_time();
     flush_pending_logs();

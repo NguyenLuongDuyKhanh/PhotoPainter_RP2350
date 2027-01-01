@@ -33,6 +33,12 @@ The firmware version is defined in [`firmware.json`](../../firmware.json) as a `
 
 The version must match `^[0-9]+\.[0-9]+\.[0-9]+$`. CMake rejects other formats.
 
+The default gallery sleep interval is set by
+`gallery.default_sleep_interval_s` in `firmware.json`. CMake validates a value
+from 1 to 86400 seconds and compiles it into the firmware as
+`GALLERY_DEFAULT_SLEEP_INTERVAL_S`. A valid `sleep_interval_s` in the SD-card
+`configuration.json` takes precedence.
+
 ### Build output target
 
 The CMake executable target is `epd`. Build it specifically to avoid rebuilding unrelated targets:

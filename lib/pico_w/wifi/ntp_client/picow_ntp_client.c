@@ -27,25 +27,63 @@ typedef struct NTP_T_ {
 static volatile bool __persistent_data(ntp_request_finished) = false;
 static volatile bool __persistent_data(ntp_succeeded) = false;
 static volatile time_t __persistent_data(ntp_synced_epoch) = 0;
-const char *NTP_servers_list[] = {
-    "time.google.com",
-    "time.cloudflare.com",
-    "time.windows.com",
-    "time.apple.com",
-    "time.nist.gov",
-    "pool.ntp.org",
-    "x.ns.gin.ntt.net"
+#ifndef NTP_SERVER_NUM
+#error NTP_SERVER_NUM must be provided by CMake
+#endif
+#ifndef NTP_SERVER_0
+#error At least one NTP server must be provided by CMake
+#endif
+
+static const char *const NTP_servers_list[] = {
+#ifdef NTP_SERVER_0
+    NTP_SERVER_0,
+#endif
+#ifdef NTP_SERVER_1
+    NTP_SERVER_1,
+#endif
+#ifdef NTP_SERVER_2
+    NTP_SERVER_2,
+#endif
+#ifdef NTP_SERVER_3
+    NTP_SERVER_3,
+#endif
+#ifdef NTP_SERVER_4
+    NTP_SERVER_4,
+#endif
+#ifdef NTP_SERVER_5
+    NTP_SERVER_5,
+#endif
+#ifdef NTP_SERVER_6
+    NTP_SERVER_6,
+#endif
+#ifdef NTP_SERVER_7
+    NTP_SERVER_7,
+#endif
+#ifdef NTP_SERVER_8
+    NTP_SERVER_8,
+#endif
+#ifdef NTP_SERVER_9
+    NTP_SERVER_9,
+#endif
+#ifdef NTP_SERVER_10
+    NTP_SERVER_10,
+#endif
+#ifdef NTP_SERVER_11
+    NTP_SERVER_11,
+#endif
+#ifdef NTP_SERVER_12
+    NTP_SERVER_12,
+#endif
+#ifdef NTP_SERVER_13
+    NTP_SERVER_13,
+#endif
+#ifdef NTP_SERVER_14
+    NTP_SERVER_14,
+#endif
+#ifdef NTP_SERVER_15
+    NTP_SERVER_15,
+#endif
 };
-#define NTP_SERVER_NUM (sizeof(NTP_servers_list) / sizeof(NTP_servers_list[0]))
-/*
-    "pool.ntp.org"
-    time.cloudflare.com
-    time.windows.com
-    time.apple.com
-    time.nist.gov
-    x.ns.gin.ntt.net
-*/
-//#define NTP_SERVER "time.google.com"
 #define NTP_MSG_LEN 48
 #define NTP_PORT 123
 #define NTP_DELTA 2208988800 // seconds between 1 Jan 1900 and 1 Jan 1970

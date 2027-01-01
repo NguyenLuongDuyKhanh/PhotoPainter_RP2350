@@ -8,6 +8,12 @@
 bool rtc_set_system_time_from_ntp(time_t epoch);
 
 /**
+ * Read the current AON epoch only when it has been set by NTP.
+ * Returns false if the AON clock is not a valid wall clock.
+ */
+bool rtc_get_system_time(time_t *epoch);
+
+/**
  * Enter P-state low-power sleep for sleep_duration_ms milliseconds, then wake
  * the device.  Values below 1000 ms are treated as 1000 ms.  The caller must
  * disable the watchdog before calling.

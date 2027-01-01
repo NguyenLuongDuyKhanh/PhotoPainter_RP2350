@@ -53,22 +53,48 @@
         <section class="card">
             <div class="card-header">
                 <div>
-                    <h1>Gallery settings</h1>
-                    <p class="description">How long the device sleeps between pictures in Gallery mode.</p>
+                    <h1>Gallery and Dashboard settings</h1>
+                    <p class="description">Set Gallery sleep time and how often the e-paper Dashboard appears.</p>
                 </div>
             </div>
             <form class="settings-form" action="/settings.cgi" method="get">
-                <label class="settings-label" for="sleep_secs">Sleep between pictures (seconds)</label>
+                <label class="settings-label" for="sleep_secs">
+                    Gallery sleep and Dashboard interval (seconds)
+                </label>
                 <div class="settings-row">
                     <input class="settings-input" type="number" id="sleep_secs" name="sleep_secs"
                            min="1" max="86400" required value="<!--#sleep_secs-->"
                            aria-describedby="sleep_secs_hint">
-                    <button class="settings-save" type="submit">Save</button>
                 </div>
                 <p class="settings-hint" id="sleep_secs_hint">
                     Current setup: <strong><!--#sleep_secs--> seconds</strong>.
+                    This interval applies between Gallery pictures and to Dashboard turns.
                     Minimum 1 s &middot; Maximum 86400 s (24 h). Takes effect on the next wake cycle.
                 </p>
+                <label class="settings-toggle">
+                    <input type="checkbox" name="dashboard_enabled" value="1"
+                           <!--#dashboard_enabled-->>
+                    <span class="settings-toggle-track" aria-hidden="true"></span>
+                    <span>Show Dashboard</span>
+                </label>
+                <label class="settings-label" for="dashboard_images_per_display">
+                    Pictures between Dashboard turns
+                </label>
+                <div class="settings-row">
+                    <input class="settings-input" type="number"
+                           id="dashboard_images_per_display"
+                           name="dashboard_images_per_display"
+                           min="1" max="4294967295" step="1" required
+                           value="<!--#dashboard_images_per_display-->">
+                </div>
+                <p class="settings-hint">
+                    The Dashboard appears after this many successfully displayed pictures.
+                    Due turns are skipped until NTP has set the AON clock.
+                    This value is ignored while the Dashboard is off.
+                </p>
+                <div class="settings-row settings-submit-row">
+                    <button class="settings-save" type="submit">Save</button>
+                </div>
             </form>
         </section>
         <footer class="footer">PhotoPainter &middot; Local Wi-Fi setup</footer>

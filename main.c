@@ -6,7 +6,7 @@
 #include "aon_rtc_time.h"
 #include "DEV_Config.h"
 #include "haw/mpu6050_app.h"
-#include "json_sample.h"
+#include "Configuration/configuration_manager.h"
 #include "ap_scan/wifi_ap_scan.h"
 #include "wifi_ap_setup_display.h"
 #include "lvgl_clock.h"
@@ -22,7 +22,6 @@ extern char pathName[];
 #define enChargingRtc 0
 // inline constexpr uint8_t SPI_READ_ERROR_OFR        = 1 << 3; ///< Out of Range
 //inline constexpr uint8_t 
-#define NTP_CLOCK_HOLD_MS  60*1000
 
 /*
 Mode 0: Automatically get pic folder names and sort them
@@ -103,6 +102,32 @@ static void confirm_flash_update_boot(void)
     }
 }
 
+static bool display_dashboard_if_due(void)
+{
+    uint32_t images_per_display = config_get_dashboard_images_per_display();
+    if (!config_get_dashboard_enabled() || images_per_display == 0 ||
+        config_get_dashboard_images_since_display() < images_per_display) {
+        return false;
+    }
+
+    time_t epoch;
+    if (!rtc_get_system_time(&epoch)) {
+        LOG_DEBUG("Dashboard is due but no valid NTP time is available");
+        return false;
+    }
+    if (!display_ntp_clock(epoch)) {
+        return false;
+    }
+
+    uint32_t dashboard_interval_s = config_get_sleep_interval_s();
+    LOG_INFO("Dashboard display interval: %u s",
+             (unsigned int)dashboard_interval_s);
+    if (config_reset_dashboard_progress() != 0) {
+        LOG_ERROR("Failed to reset Dashboard image count");
+    }
+    return true;
+}
+
 int main(void)
 {
     Time_data Time = {2024-2000, 3, 31, 0, 0, 0};
@@ -120,6 +145,9 @@ int main(void)
     char isCard = !sdTest();
     if (log_start() != 0) {
         LOG_ERROR("SD card logging is unavailable");
+        if (isCard && config_init() != 0) {
+            LOG_ERROR("Configuration is unavailable; firmware defaults remain active");
+        }
     }
     printf("Firmware version: %s\n", FIRMWARE_VERSION);
     LOG_INFO("Firmware version: %s", FIRMWARE_VERSION);
@@ -127,12 +155,11 @@ int main(void)
 
     /* --- Gallery wake fast-path ---
      * If the previous cycle set gallery mode before sleeping, skip Wi-Fi
-     * provisioning, NTP, OTA, and the clock display entirely.  Just reload
-     * the file list so scanFileNum is valid, refresh the next photo, and
-     * go back to sleep.
+     * provisioning, NTP, and OTA.  Check whether a Dashboard turn is due
+     * before displaying the next photo.
      */
     if (rtc_is_gallery_wake()) {
-        LOG_INFO("Gallery wake: skipping setup, refreshing next photo");
+        LOG_INFO("Gallery wake: skipping setup, checking Dashboard schedule");
         if (isCard) {
             if (Mode == 0) {
                 sdScanDir();
@@ -148,9 +175,12 @@ int main(void)
         gpio_set_irq_enabled_with_callback(CHARGE_STATE,
             GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL, true,
             chargeState_callback);
-        run_display(Time, alarmTime, isCard);
+        bool dashboard_displayed = display_dashboard_if_due();
+        if (!dashboard_displayed) {
+            run_display(Time, alarmTime, isCard);
+        }
         /* updatePathIndex() is called inside EPD_7in3f_display_BMP(); do not
-         * call it again here. */
+         * call it again here. It is not called on a Dashboard turn. */
         watchdog_disable();
         LOG_INFO("Gallery wake: watchdog disabled, sleeping again");
         uint32_t sleep_s = config_get_sleep_interval_s();
@@ -193,7 +223,9 @@ int main(void)
     time_t ntp_epoch;
     if (ntp_get_time(selected_wifi ? selected_ssid : NULL,
                      selected_wifi ? selected_password : NULL, &ntp_epoch)) {
-        rtc_set_system_time_from_ntp(ntp_epoch);
+        if (!rtc_set_system_time_from_ntp(ntp_epoch)) {
+            LOG_ERROR("Dashboard time will be unavailable until the AON clock is set");
+        }
         if (log_set_ntp_time(ntp_epoch) != 0) {
             LOG_ERROR("Failed to persist the NTP time cache");
         }
@@ -205,10 +237,6 @@ int main(void)
             } else if (update_result == OTA_UPDATE_CURRENT) {
                 LOG_INFO("Firmware is already up to date");
             }
-        }
-        if (display_ntp_clock(ntp_epoch)) {
-            LOG_INFO("Holding NTP clock on e-paper for %u ms", NTP_CLOCK_HOLD_MS);
-            sleep_ms(NTP_CLOCK_HOLD_MS);
         }
     } else if (update_requested) {
         LOG_ERROR("OTA update skipped because NTP time is unavailable");
@@ -230,7 +258,9 @@ int main(void)
         }
         
     }
-    run_display(Time, alarmTime, isCard);
+    if (!display_dashboard_if_due()) {
+        run_display(Time, alarmTime, isCard);
+    }
     /* updatePathIndex() is called inside EPD_7in3f_display_BMP(); do not
      * call it again here. */
 

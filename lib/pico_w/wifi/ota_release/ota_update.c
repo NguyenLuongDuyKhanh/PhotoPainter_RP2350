@@ -27,11 +27,12 @@
 #ifndef FIRMWARE_VERSION
 #error FIRMWARE_VERSION must be provided by CMake
 #endif
-
-#define OTA_MANIFEST_URL \
-    "https://github.com/NguyenLuongDuyKhanh/PhotoPainter_RP2350/releases/latest/download/ota-manifest.json"
-#define OTA_FIRMWARE_URL \
-    "https://github.com/NguyenLuongDuyKhanh/PhotoPainter_RP2350/releases/latest/download/epd.uf2"
+#ifndef OTA_MANIFEST_URL
+#error OTA_MANIFEST_URL must be provided by CMake
+#endif
+#ifndef OTA_FIRMWARE_URL
+#error OTA_FIRMWARE_URL must be provided by CMake
+#endif
 #define OTA_MANIFEST_MAX_SIZE 1024u
 #define OTA_UF2_MAX_SIZE (4u * 1024u * 1024u)
 /*

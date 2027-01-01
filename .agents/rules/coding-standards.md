@@ -2,9 +2,9 @@
 
 ### Language and standard
 
-All firmware source is C (C11 or the Pico SDK default; `main.c` and most library files are `.c`). The configuration module (`lib/json_sample.cpp`) uses C++17. Do not introduce C++ dependencies into C translation units. Compile with no exceptions (`JSON_NOEXCEPTION` is set for the C++ file in `CMakeLists.txt`).
+All firmware source is C (C11 or the Pico SDK default; `main.c` and most library files are `.c`). The configuration module (`lib/Configuration/configuration_manager.cpp`) uses C++17. Do not introduce C++ dependencies into C translation units. Compile with no exceptions (`JSON_NOEXCEPTION` is set for the C++ file in `CMakeLists.txt`).
 
-The C++ module exposes a pure-C API through `lib/json_sample.h` using `extern "C"` linkage. All functions in that header can be called from `.c` files without any C++ knowledge.
+The C++ module exposes a pure-C API through `lib/Configuration/configuration_manager.h` using `extern "C"` linkage. All functions in that header can be called from `.c` files without any C++ knowledge.
 
 ### Naming conventions
 
@@ -43,7 +43,7 @@ No dynamic heap allocation in normal firmware operation. The main display loop, 
 
 The BMP reader processes one pixel row at a time; do not load an entire BMP into RAM. The DMA transfer reads from a single pre-built frame buffer; do not add a second full-frame buffer.
 
-For C++ code (`json_sample.cpp`): use `JSON_NOEXCEPTION` (already set in `CMakeLists.txt`). Check for json parse errors with the `is_discarded()` method rather than try/catch. Use `std::vector` and `std::string` only for short-lived in-memory state whose size is bounded by the 64 KiB `configuration.json` read limit.
+For C++ code (`configuration_manager.cpp`): use `JSON_NOEXCEPTION` (already set in `CMakeLists.txt`). Check for json parse errors with the `is_discarded()` method rather than try/catch. Use `std::vector` and `std::string` only for short-lived in-memory state whose size is bounded by the 64 KiB `configuration.json` read limit.
 
 ### Comment style
 

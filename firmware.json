@@ -1,3 +1,26 @@
 {
-  "version": "0.0.6"
+  "version": "0.0.6",
+  "wifi": {
+    "ap_ssid": "picow_test",
+    "ap_password": "password"
+  },
+  "ota": {
+    "repository": "NguyenLuongDuyKhanh/PhotoPainter_RP2350"
+  },
+  "gallery": {
+    "default_sleep_interval_s": 60,
+    "default_dashboard_images_per_display": 2,
+    "default_image_rotation_degrees": 180
+  },
+  "ntp": {
+    "servers": [
+      "time.google.com",
+      "time.cloudflare.com",
+      "time.windows.com",
+      "time.apple.com",
+      "time.nist.gov",
+      "pool.ntp.org",
+      "x.ns.gin.ntt.net"
+    ]
+  }
 }

@@ -9,7 +9,18 @@ configuration does not provide the RP2350 P-state API.
 `LOG_LEVEL` accepts `ERROR` (errors only), `INFO` (errors and informational
 messages), or `DEBUG` (all three levels); it defaults to `DEBUG`. The firmware
 version is defined in [`firmware.json`](./firmware.json) and compiled into the
-firmware.
+firmware. The default gallery sleep interval is configured there at
+`gallery.default_sleep_interval_s` (1 to 86400 seconds); a valid value stored
+in `configuration.json` on the SD card overrides this fallback.
+The default Dashboard cadence is configured at
+`gallery.default_dashboard_images_per_display` (1 to 4294967295 pictures);
+the Home page can store an override in `configuration.json`.
+The default additional image rotation is configured at
+`gallery.default_image_rotation_degrees` (0 or 180 degrees); an
+`image_rotation_degrees` value in `configuration.json` overrides it. It is
+applied to the Dashboard and Wi-Fi setup screens, and added to Gallery's
+automatic landscape/portrait orientation so both supported BMP dimensions
+continue to fill the display.
 
 Use the following commands to configure, build a target, or list the targets
 available in the configured build:
@@ -56,7 +67,7 @@ re-fetching.
 
 **nlohmann/json** is added as a header-only `INTERFACE` library. The single
 amalgamated header `single_include/nlohmann/json.hpp` is its only consumed
-artifact. It is used in `lib/json_sample.cpp` for reading and writing
+artifact. It is used in `lib/Configuration/configuration_manager.cpp` for reading and writing
 `configuration.json` on the SD card. CMake sets `JSON_NOEXCEPTION` for that
 translation unit so exception paths are compiled out, which avoids linking
 exception-handling runtime on bare-metal.
@@ -150,11 +161,13 @@ After a successful NTP sync, the firmware passes the UTC Unix timestamp to
 `rtc_set_system_time_from_ntp()` in `lib/RTC/aon_rtc_time.c`. This starts the
 RP2350 always-on (AON) timer if it is not running, or sets its current time if
 it is already running. The AON timer keeps UTC; the clock screen converts it to
-Vietnam time (UTC+7) and displays `HH:MM` with LVGL on the 7.3-inch e-paper for
-one minute. The firmware then continues the normal SD-card/photo display flow.
-If NTP synchronization fails, it skips the clock and continues startup; the
-AON timer is still started later if needed so the relative low-power delay can
-run.
+Vietnam time (UTC+7) and displays `HH:MM` with LVGL on the 7.3-inch e-paper
+when the Dashboard is enabled and due after the configured number of
+successfully displayed Gallery pictures. A Dashboard turn uses the configured
+Gallery sleep interval. If NTP synchronization fails, the firmware continues
+with photo display; the relative low-power delay can still run on the AON timer.
+Gallery fast-path wakes skip Wi-Fi and NTP, so after an initial NTP failure the
+Dashboard remains unavailable until a normal startup retries synchronization.
 
 The SD-card logger uses UTC from the most recent successful NTP response instead
 of reading the PCF85063. It stores that epoch in `cached.json` at the SD-card
@@ -165,15 +178,16 @@ At the end of normal processing, `rtc_timer_set()` in the RTC module prepares
 the next low-power cycle. `AWAKE_TIME_MS` defaults to 10,000 ms; values below
 that also wait the remaining time needed to leave at least 10 seconds for a
 debugger to attach. It then calls the RP2350-specific
-`low_power_pstate_for_ms()` for 60 seconds. P-state powers down the running
-system and uses the AON timer to wake it; wake-up starts firmware again from
-initialization. The AON start flag is stored as persistent data so a previously
-synchronized timer is not reset during this cycle. If the P-state call returns
-instead of entering low power, the firmware logs the error and asserts.
+`low_power_pstate_for_ms()` for the configured Gallery sleep interval. P-state
+powers down the running system and uses the AON timer to wake it; wake-up starts
+firmware again from initialization. The AON start flag is stored as persistent
+data so a previously synchronized timer is not reset during this cycle. If the
+P-state call returns instead of entering low power, the firmware logs the error
+and asserts.
 
 If no NTP time was obtained and the AON timer has not been started before,
 `rtc_timer_set()` starts it at its default zero-based time. This is sufficient
-for the relative 60-second low-power delay but is not a valid wall clock. The
+for the configured relative low-power delay but is not a valid wall clock. The
 NTP-synchronized case supplies the correct UTC wall-clock time.
 
 The NTP client tries each configured server up to three times. Each request

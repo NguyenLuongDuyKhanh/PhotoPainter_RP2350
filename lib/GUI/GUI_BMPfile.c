@@ -35,6 +35,7 @@
 #include "DEV_Config.h"
 #include "Debug.h"
 #include "log.h"
+#include "../Configuration/configuration_manager.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -102,10 +103,9 @@ UBYTE GUI_ReadBmp_RGB_7Color(const char *path, UWORD Xstart, UWORD Ystart)
         return bmp_read_error(&fil, "BMP pixel data is truncated or invalid");
     }
 
-    if ((uint32_t)width > height)
-        Paint_SetRotate(0);
-    else
-        Paint_SetRotate(90);
+    UWORD rotation = (uint32_t)width > height ? ROTATE_0 : ROTATE_90;
+    rotation = (UWORD)((rotation + config_get_image_rotation_degrees()) % 360u);
+    Paint_SetRotate(rotation);
 
     if ((uint32_t)Xstart + (uint32_t)width > Paint.Width ||
         (uint32_t)Ystart + height > Paint.Height) {

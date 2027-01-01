@@ -3,7 +3,7 @@
 #include "pico/stdlib.h"
 #include "hw_config.h"
 #include "log.h"
-#include "json_sample.h"
+#include "Configuration/configuration_manager.h"
 
 #include <stdio.h>
 #include <stdlib.h> // malloc() free()
@@ -402,8 +402,9 @@ void updatePathIndex(void)
     if (index > scanFileNum) {
         index = 1;
     }
-    if (config_save_pic_index(index) != 0) {
-        LOG_ERROR("Failed to save pic index %d", index);
+    if (config_record_displayed_picture(index) != 0) {
+        LOG_ERROR("Failed to save displayed picture state (next index %d)",
+                  index);
     }
     LOG_INFO("updatePathIndex: index is now %d", index);
 }

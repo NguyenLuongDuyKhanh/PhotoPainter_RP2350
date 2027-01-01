@@ -1,5 +1,5 @@
-#ifndef JSON_SAMPLE_H
-#define JSON_SAMPLE_H
+#ifndef CONFIGURATION_MANAGER_H
+#define CONFIGURATION_MANAGER_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -11,8 +11,9 @@ extern "C" {
 
 /**
  * Ensure configuration.json exists on the SD card and load it into memory.
- * Creates the file with defaults (empty saved_wifi, ntp_epoch 0,
- * sleep_interval_s 60) if absent.
+ * Creates the file with defaults (empty saved_wifi, ntp_epoch 0, Dashboard
+ * enabled, and the build-configured Gallery sleep interval and Dashboard
+ * picture cadence) if absent.
  * Returns 0 on success, -1 on error.
  */
 int config_init(void);
@@ -64,8 +65,8 @@ int config_forget_wifi(const char *ssid);
 
 /**
  * Return the gallery sleep interval in seconds (time the device stays in
- * low-power P-state between pictures).  Returns the stored value, or the
- * default of 60 if the field has never been set.
+ * low-power P-state between pictures). Returns the stored value, or the
+ * build-configured default if the field has never been set.
  * config_init() must have been called first.
  */
 uint32_t config_get_sleep_interval_s(void);
@@ -77,6 +78,50 @@ uint32_t config_get_sleep_interval_s(void);
  * Returns 0 on success, -1 on error.
  */
 int config_save_sleep_interval_s(uint32_t seconds);
+
+/**
+ * Return whether the Dashboard is enabled and how many pictures are shown
+ * between Dashboard turns.
+ * config_init() must have been called first.
+ */
+int config_get_dashboard_enabled(void);
+uint32_t config_get_dashboard_images_per_display(void);
+uint32_t config_get_dashboard_images_since_display(void);
+
+/**
+ * Return the configured additional image rotation in degrees (0 or 180).
+ * config_init() must have been called first.
+ */
+uint16_t config_get_image_rotation_degrees(void);
+
+/**
+ * Persist Gallery and Dashboard settings. A changed Dashboard setting resets
+ * the pictures-since-Dashboard counter.
+ * dashboard_enabled must be 0 or 1; images_per_display must be positive.
+ * Returns 0 on success, -1 on error.
+ */
+int config_save_gallery_settings(uint32_t sleep_interval_s,
+                                 int dashboard_enabled,
+                                 uint32_t images_per_display);
+
+/**
+ * Persist the additional image rotation (0 or 180 degrees).
+ * Returns 0 on success, -1 on invalid input or a storage error.
+ */
+int config_save_image_rotation_degrees(uint32_t degrees);
+
+/**
+ * Record one successfully displayed picture and persist the next picture
+ * index. The Dashboard cadence counter is advanced with the same write.
+ * Returns 0 on success, -1 on error.
+ */
+int config_record_displayed_picture(int next_pic_index);
+
+/**
+ * Reset the persisted Dashboard cadence counter after a Dashboard turn.
+ * Returns 0 on success, -1 on error.
+ */
+int config_reset_dashboard_progress(void);
 
 /**
  * Return the index of the next image to display (1-based).

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 
 #include "../e-Paper/EPD_7in3f.h"
+#include "../Configuration/configuration_manager.h"
 #include "GUI_Paint.h"
 #include "log.h"
 #include "qrcodegen.h"
@@ -97,6 +98,7 @@ bool display_wifi_ap_setup(const char *ssid, const char *password, const char *i
 
     EPD_7IN3F_Init();
     Paint_NewImage(image, EPD_7IN3F_WIDTH, EPD_7IN3F_HEIGHT, ROTATE_0, EPD_7IN3F_WHITE);
+    Paint_SetRotate(config_get_image_rotation_degrees());
     Paint_SetScale(7);
     Paint_SelectImage(image);
     Paint_Clear(EPD_7IN3F_WHITE);

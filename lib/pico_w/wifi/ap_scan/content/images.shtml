@@ -30,8 +30,8 @@
         <section class="card">
             <div class="card-header">
                 <div>
-                    <h1>Files in /pic</h1>
-                    <p class="description">Preview BMP images or remove files from the SD card.</p>
+                    <h1>Images to display</h1>
+                    <p class="description">These files are in /pic and are available to the gallery.</p>
                 </div>
             </div>
             <p class="file-action-status" role="status"><!--#action--></p>
@@ -45,6 +45,17 @@
             </div>
             <ul class="files-list">
                 <!--#files-->
+            </ul>
+        </section>
+        <section class="card">
+            <div class="card-header">
+                <div>
+                    <h1>Images not to display</h1>
+                    <p class="description">Hidden files stay on the SD card in /pic_hidden and can be shown again at any time.</p>
+                </div>
+            </div>
+            <ul class="files-list">
+                <!--#hidden-->
             </ul>
         </section>
         <section class="card">

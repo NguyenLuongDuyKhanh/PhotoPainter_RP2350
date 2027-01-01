@@ -8,6 +8,7 @@ add_library(picow_ntp_client_background ${DIR_ntp_SRCS})
 target_compile_definitions(picow_ntp_client_background PRIVATE
         WIFI_SSID=\"${WIFI_SSID}\"
         WIFI_PASSWORD=\"${WIFI_PASSWORD}\"
+        ${NTP_COMPILE_DEFINITIONS}
         )
 target_include_directories(picow_ntp_client_background PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}
@@ -24,6 +25,7 @@ add_library(picow_ntp_client_poll ${DIR_ntp_SRCS})
 target_compile_definitions(picow_ntp_client_poll PRIVATE
         WIFI_SSID=\"${WIFI_SSID}\"
         WIFI_PASSWORD=\"${WIFI_PASSWORD}\"
+        ${NTP_COMPILE_DEFINITIONS}
         )
 target_include_directories(picow_ntp_client_poll PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}

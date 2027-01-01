@@ -21,11 +21,11 @@ firmware defaults are:
 | Device address | `192.168.4.1` |
 | Initial client wait | 20 seconds |
 
-These values are compiled into
-[`wifi_ap_scan.c`](./lib/pico_w/wifi/ap_scan/wifi_ap_scan.c). Change
-`AP_SSID` or `AP_PASSWORD` there to customize the access point, then rebuild
-the firmware. The current password is a simple development default; change it
-before using the device in a shared or otherwise untrusted environment. The
+These values are read from `wifi.ap_ssid` and `wifi.ap_password` in
+[`firmware.json`](./firmware.json) at CMake configure time and compiled into
+the firmware. Change those fields, then reconfigure and rebuild the firmware.
+The current password is a simple development default; change it before using
+the device in a shared or otherwise untrusted environment. The
 dashboard uses HTTP, not HTTPS.
 
 The firmware waits up to 20 seconds for a client to join. If no client joins,
@@ -42,13 +42,18 @@ to the Wi-Fi and image pages.
 
 | Page or route | Purpose |
 | --- | --- |
-| `/` | Device status and links to the Wi-Fi and image pages. |
+| `/` | Device status plus Gallery sleep and Dashboard settings, with links to the Wi-Fi and image pages. |
+| `/settings.cgi` | Saves Gallery sleep time, Dashboard on/off, and the number of pictures between Dashboard turns to `configuration.json`. |
 | `/wifi` | Lists nearby access points and offers **Connect** for saved networks. Results refresh every 10 seconds. |
 | `/connect.cgi?network=<index>` | Requests a connection using a saved-network index. Credentials are not sent in the URL. |
-| `/images` | Lists files in `/pic`, previews BMPs, removes files, and converts/uploads images. |
+| `/images` | Lists images to display in `/pic` and hidden images in `/pic_hidden`, with cached thumbnails; previews, removes, hides, restores, and uploads images. |
 | `/preview/<generation>-<index>.bmp` | Streams a BMP selected from the current `/pic` list. Preview links are valid only for the current list generation. |
+| `/thumbnail/<generation>-<index>.bmp` | Streams a cached thumbnail for a BMP in the current `/pic` list. |
+| `/thumbnail_hidden/<generation>-<index>.bmp` | Streams a cached thumbnail for a BMP in the current `/pic_hidden` list. |
 | `/tools/E-PAPER-ACT/N-color.act` | Streams the live 772-byte Waveshare palette from `0:/tools/E-PAPER-ACT/N-color.act` on the SD card. |
 | `/delete_image.cgi?id=<index>&generation=<generation>` | Removes the selected file from `/pic`; the generation prevents stale list indexes from deleting a different file. |
+| `/hide_image.cgi?id=<index>&generation=<generation>` | Moves the selected file from `/pic` to `/pic_hidden`. |
+| `/show_image.cgi?id=<index>&generation=<generation>` | Moves the selected file from `/pic_hidden` back to `/pic`. |
 | `POST /upload.cgi` | Receives the converted BMP as a raw byte stream and writes it to `/pic`. |
 | `POST /upload_raw.cgi` | Receives the original image as a raw byte stream and writes it to `/pic_raw`. |
 | `/upload.shtml` | Displays the result of an image upload. |
@@ -58,9 +63,18 @@ for each BSSID. It keeps up to 32 scan results; additional access points are
 reported as omitted. Access points with different BSSIDs remain separate even
 when they use the same SSID.
 
-The image list displays up to 32 files at a time. BMPs have a **Preview**
-button; other file types can be listed and removed but are not previewed by
-the dashboard.
+The image lists display up to 32 files in each folder. BMPs with a cached
+thumbnail show it beside their entry. BMPs in `/pic` also have a **Preview**
+button for the full-size image; other file types can be listed and removed or
+hidden but are not previewed by the dashboard. Both lists use a shared
+generation token so a stale index cannot move or remove a different file.
+
+The Home page can disable the e-paper Dashboard or set how many successfully
+displayed Gallery pictures occur between Dashboard turns. Its default cadence
+comes from `gallery.default_dashboard_images_per_display` in
+`firmware.json` (default 2); the chosen enable state and cadence are stored in
+`configuration.json`. A Dashboard turn lasts for the configured Gallery sleep
+interval. It is skipped until NTP has set the AON clock.
 
 ## Saved Wi-Fi networks
 
@@ -176,9 +190,16 @@ The converted output uses a sanitized version of the source name and a `.bmp`
 extension. The original keeps its source extension; both names use only
 letters, digits, periods, underscores, and hyphens and are limited to 48
 characters. Existing files are not overwritten; the server tries numeric
-suffixes such as `_1` and `_2` independently in each directory. The firmware
-creates `/pic_raw` on the first original-image upload. Incomplete upload files
-are removed when possible.
+suffixes such as `_1` and `_2`. BMP names are also checked against
+`/pic_hidden` so the shared thumbnail filename remains unique. The firmware
+creates `/pic_raw` and `/thumbnails` when needed. After saving the converted
+BMP, it samples the BMP into a small 24-bit thumbnail bounded to 120 × 72
+pixels and saves it once as `/thumbnails/<image-stem>.THUMBNAILS`. The images
+page reads the thumbnail instead of the full-size BMP for each list entry.
+Moving an image between `/pic` and `/pic_hidden` keeps the same thumbnail;
+removing a visible BMP also removes its thumbnail. Incomplete upload files
+are removed when possible. Existing BMPs are not converted again when the page
+loads; upload them again to create their cached thumbnails.
 
 The page reports success only after both files are saved. If the BMP is saved
 but the original upload fails, the BMP remains usable in `/pic` and the page

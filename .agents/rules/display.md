@@ -42,8 +42,10 @@ E-paper refresh is slow (typically 1–2 seconds for a full color update). Do no
 
 ### LVGL clock overlay
 
-`lib/GUI/lvgl_clock.c` renders a time display (`HH:MM`) using LVGL v8.1.0 on the e-paper after a successful NTP sync. It holds for `NTP_CLOCK_HOLD_MS` (defined in `main.c` as 60,000 ms) before the main photo display flow continues. LVGL is configured with `LV_FONT_MONTSERRAT_48=1` and `LV_CONF_SKIP` (custom `lv_conf.h`-less build). Do not change LVGL version without verifying clock rendering and all LVGL API call sites.
+`lib/GUI/lvgl_clock.c` renders a time display (`HH:MM`) using LVGL v8.1.0 on the e-paper for a scheduled Dashboard turn. The turn occurs after the configured number of successfully displayed Gallery pictures when `dashboard_enabled` is true and the AON clock has valid NTP time. It holds for the configured Gallery sleep interval from `config_get_sleep_interval_s()`. LVGL is configured with `LV_FONT_MONTSERRAT_48=1` and `LV_CONF_SKIP` (custom `lv_conf.h`-less build). Do not change LVGL version without verifying clock rendering and all LVGL API call sites.
+The Dashboard uses `config_get_image_rotation_degrees()` for the same 0°/180° rotation override as Gallery images.
 
 ### Wi-Fi setup display
 
 `lib/GUI/wifi_ap_setup_display.c` renders QR codes and connection details on the e-paper during the Wi-Fi provisioning step. It is called once during startup; do not call it after the access point has started serving clients, as the e-paper is then idle.
+The setup screen uses `config_get_image_rotation_degrees()` so its QR codes and text follow the configured display rotation.

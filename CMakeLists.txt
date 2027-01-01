@@ -11,6 +11,141 @@ if(NOT FIRMWARE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
 endif()
 add_compile_definitions(FIRMWARE_VERSION="${FIRMWARE_VERSION}")
 
+string(JSON GALLERY_DEFAULT_SLEEP_INTERVAL_S_TYPE
+    ERROR_VARIABLE GALLERY_DEFAULT_SLEEP_INTERVAL_S_ERROR
+    TYPE "${FIRMWARE_JSON}" "gallery" "default_sleep_interval_s")
+if(GALLERY_DEFAULT_SLEEP_INTERVAL_S_ERROR OR
+   NOT GALLERY_DEFAULT_SLEEP_INTERVAL_S_TYPE STREQUAL "NUMBER")
+    message(FATAL_ERROR
+        "gallery.default_sleep_interval_s in firmware.json must be an integer from 1 to 86400")
+endif()
+string(JSON GALLERY_DEFAULT_SLEEP_INTERVAL_S
+    GET "${FIRMWARE_JSON}" "gallery" "default_sleep_interval_s")
+if(NOT GALLERY_DEFAULT_SLEEP_INTERVAL_S MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR
+        "gallery.default_sleep_interval_s in firmware.json must be an integer from 1 to 86400")
+endif()
+string(LENGTH "${GALLERY_DEFAULT_SLEEP_INTERVAL_S}"
+    GALLERY_DEFAULT_SLEEP_INTERVAL_S_LENGTH)
+if(GALLERY_DEFAULT_SLEEP_INTERVAL_S_LENGTH GREATER 5)
+    message(FATAL_ERROR
+        "gallery.default_sleep_interval_s in firmware.json must be an integer from 1 to 86400")
+endif()
+if(GALLERY_DEFAULT_SLEEP_INTERVAL_S GREATER 86400)
+    message(FATAL_ERROR
+        "gallery.default_sleep_interval_s in firmware.json must be an integer from 1 to 86400")
+endif()
+add_compile_definitions(
+    GALLERY_DEFAULT_SLEEP_INTERVAL_S=${GALLERY_DEFAULT_SLEEP_INTERVAL_S}
+)
+
+string(JSON GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY_TYPE
+    ERROR_VARIABLE GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY_ERROR
+    TYPE "${FIRMWARE_JSON}" "gallery" "default_dashboard_images_per_display")
+if(GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY_ERROR OR
+   NOT GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY_TYPE STREQUAL "NUMBER")
+    message(FATAL_ERROR
+        "gallery.default_dashboard_images_per_display in firmware.json must be a positive integer")
+endif()
+string(JSON GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY
+    GET "${FIRMWARE_JSON}" "gallery" "default_dashboard_images_per_display")
+if(NOT GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR
+        "gallery.default_dashboard_images_per_display in firmware.json must be a positive integer")
+endif()
+string(LENGTH "${GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY}"
+    GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY_LENGTH)
+if(GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY_LENGTH GREATER 10 OR
+   GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY GREATER 4294967295)
+    message(FATAL_ERROR
+        "gallery.default_dashboard_images_per_display in firmware.json must fit in a uint32_t")
+endif()
+add_compile_definitions(
+    GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY=${GALLERY_DEFAULT_DASHBOARD_IMAGES_PER_DISPLAY}
+)
+
+string(JSON GALLERY_DEFAULT_IMAGE_ROTATION_DEGREES_TYPE
+    ERROR_VARIABLE GALLERY_DEFAULT_IMAGE_ROTATION_DEGREES_ERROR
+    TYPE "${FIRMWARE_JSON}" "gallery" "default_image_rotation_degrees")
+if(GALLERY_DEFAULT_IMAGE_ROTATION_DEGREES_ERROR OR
+   NOT GALLERY_DEFAULT_IMAGE_ROTATION_DEGREES_TYPE STREQUAL "NUMBER")
+    message(FATAL_ERROR
+        "gallery.default_image_rotation_degrees in firmware.json must be 0 or 180")
+endif()
+string(JSON GALLERY_DEFAULT_IMAGE_ROTATION_DEGREES
+    GET "${FIRMWARE_JSON}" "gallery" "default_image_rotation_degrees")
+if(NOT GALLERY_DEFAULT_IMAGE_ROTATION_DEGREES MATCHES "^(0|180)$")
+    message(FATAL_ERROR
+        "gallery.default_image_rotation_degrees in firmware.json must be 0 or 180")
+endif()
+add_compile_definitions(
+    GALLERY_DEFAULT_IMAGE_ROTATION_DEGREES=${GALLERY_DEFAULT_IMAGE_ROTATION_DEGREES}
+)
+
+string(JSON AP_SSID GET "${FIRMWARE_JSON}" "wifi" "ap_ssid")
+string(JSON AP_PASSWORD GET "${FIRMWARE_JSON}" "wifi" "ap_password")
+string(LENGTH "${AP_SSID}" AP_SSID_LENGTH)
+string(LENGTH "${AP_PASSWORD}" AP_PASSWORD_LENGTH)
+if(AP_SSID_LENGTH LESS 1 OR AP_SSID_LENGTH GREATER 32)
+    message(FATAL_ERROR "wifi.ap_ssid in firmware.json must contain 1 to 32 characters")
+endif()
+if(AP_PASSWORD_LENGTH LESS 8 OR AP_PASSWORD_LENGTH GREATER 63)
+    message(FATAL_ERROR "wifi.ap_password in firmware.json must contain 8 to 63 characters")
+endif()
+add_compile_definitions(
+    AP_SSID="${AP_SSID}"
+    AP_PASSWORD="${AP_PASSWORD}"
+)
+
+string(JSON OTA_REPOSITORY GET "${FIRMWARE_JSON}" "ota" "repository")
+if(NOT OTA_REPOSITORY MATCHES "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    message(FATAL_ERROR "ota.repository in firmware.json must use owner/repository format")
+endif()
+set(OTA_MANIFEST_URL
+    "https://github.com/${OTA_REPOSITORY}/releases/latest/download/ota-manifest.json")
+set(OTA_FIRMWARE_URL
+    "https://github.com/${OTA_REPOSITORY}/releases/latest/download/epd.uf2")
+string(LENGTH "${OTA_MANIFEST_URL}" OTA_MANIFEST_URL_LENGTH)
+string(LENGTH "${OTA_FIRMWARE_URL}" OTA_FIRMWARE_URL_LENGTH)
+if(OTA_MANIFEST_URL_LENGTH GREATER_EQUAL 2048 OR OTA_FIRMWARE_URL_LENGTH GREATER_EQUAL 2048)
+    message(FATAL_ERROR "ota.repository produces an OTA URL that exceeds 2047 characters")
+endif()
+add_compile_definitions(
+    OTA_MANIFEST_URL="${OTA_MANIFEST_URL}"
+    OTA_FIRMWARE_URL="${OTA_FIRMWARE_URL}"
+)
+
+string(JSON NTP_SERVER_COUNT LENGTH "${FIRMWARE_JSON}" "ntp" "servers")
+if(NTP_SERVER_COUNT LESS 1 OR NTP_SERVER_COUNT GREATER 16)
+    message(FATAL_ERROR "ntp.servers in firmware.json must contain 1 to 16 hostnames")
+endif()
+set(NTP_COMPILE_DEFINITIONS "NTP_SERVER_NUM=${NTP_SERVER_COUNT}")
+math(EXPR NTP_SERVER_LAST "${NTP_SERVER_COUNT} - 1")
+foreach(NTP_SERVER_INDEX RANGE 0 ${NTP_SERVER_LAST})
+    string(JSON NTP_SERVER GET "${FIRMWARE_JSON}" "ntp" "servers" "${NTP_SERVER_INDEX}")
+    string(LENGTH "${NTP_SERVER}" NTP_SERVER_LENGTH)
+    if(NTP_SERVER_LENGTH LESS 1 OR NTP_SERVER_LENGTH GREATER 253)
+        message(FATAL_ERROR "NTP server at index ${NTP_SERVER_INDEX} must contain 1 to 253 characters")
+    endif()
+    if(NOT NTP_SERVER MATCHES "^[A-Za-z0-9][A-Za-z0-9.-]*$")
+        message(FATAL_ERROR "Invalid NTP server hostname '${NTP_SERVER}' in firmware.json")
+    endif()
+    if(NTP_SERVER MATCHES "^\\." OR NTP_SERVER MATCHES "\\.\\." OR NTP_SERVER MATCHES "\\.$")
+        message(FATAL_ERROR "Invalid DNS label in NTP server '${NTP_SERVER}'")
+    endif()
+    string(REPLACE "." ";" NTP_SERVER_LABELS "${NTP_SERVER}")
+    foreach(NTP_SERVER_LABEL IN LISTS NTP_SERVER_LABELS)
+        string(LENGTH "${NTP_SERVER_LABEL}" NTP_SERVER_LABEL_LENGTH)
+        if(NTP_SERVER_LABEL_LENGTH LESS 1 OR NTP_SERVER_LABEL_LENGTH GREATER 63)
+            message(FATAL_ERROR "Invalid DNS label in NTP server '${NTP_SERVER}'")
+        endif()
+        if(NOT NTP_SERVER_LABEL MATCHES "^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$")
+            message(FATAL_ERROR "Invalid DNS label in NTP server '${NTP_SERVER}'")
+        endif()
+    endforeach()
+    list(APPEND NTP_COMPILE_DEFINITIONS "NTP_SERVER_${NTP_SERVER_INDEX}=\"${NTP_SERVER}\"")
+endforeach()
+
 include(FetchContent)
 if(POLICY CMP0169)
     cmake_policy(SET CMP0169 OLD)
@@ -108,7 +243,7 @@ include_directories(./lib/pico_w/wifi/ntp_client)
 # generate an executable file
 add_executable(epd
 main.c
-lib/json_sample.cpp
+lib/Configuration/configuration_manager.cpp
 )
 target_include_directories(epd PRIVATE lib)
 target_include_directories(epd BEFORE PRIVATE
@@ -118,7 +253,7 @@ target_compile_definitions(epd PRIVATE
     PICO_CRT0_IMAGE_TYPE_TBYB=1
     ALTCP_MBEDTLS_AUTHMODE=MBEDTLS_SSL_VERIFY_REQUIRED
 )
-set_source_files_properties(lib/json_sample.cpp PROPERTIES
+set_source_files_properties(lib/Configuration/configuration_manager.cpp PROPERTIES
     COMPILE_DEFINITIONS JSON_NOEXCEPTION)
 
 # enable usb output, disable uart output
