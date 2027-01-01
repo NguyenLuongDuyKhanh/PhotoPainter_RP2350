@@ -34,7 +34,16 @@
     "https://github.com/NguyenLuongDuyKhanh/PhotoPainter_RP2350/releases/latest/download/epd.uf2"
 #define OTA_MANIFEST_MAX_SIZE 1024u
 #define OTA_UF2_MAX_SIZE (4u * 1024u * 1024u)
-#define OTA_HTTP_HEADER_CAPACITY 2048u
+/*
+ * Scratch buffer for one HTTP header line.  Must be large enough for any line
+ * the parser acts on.  The largest is a Location: header whose value is a
+ * signed GitHub CDN URL — currently ~929 bytes ("Location: " + ~919-byte URL).
+ * OTA_URL_CAPACITY (2048) covers any realistic redirect URL; adding 16 bytes
+ * gives headroom for the field name and colon-space prefix.
+ * Lines that exceed this limit are silently discarded (they contain fields the
+ * OTA client does not use, such as Content-Security-Policy).
+ */
+#define OTA_HTTP_HEADER_LINE_CAPACITY (OTA_URL_CAPACITY + 16u)
 #define OTA_URL_CAPACITY 2048u
 #define OTA_LOG_URL_MAX_LENGTH 160u
 #define OTA_HOST_CAPACITY 160u
@@ -72,8 +81,10 @@ typedef struct {
     char host[OTA_HOST_CAPACITY];
     char path[OTA_PATH_CAPACITY];
     char request[OTA_URL_CAPACITY + 256u];
-    char headers[OTA_HTTP_HEADER_CAPACITY];
-    size_t header_length;
+    /* Streaming header parser state: one line at a time, no full-block buffer */
+    char header_line[OTA_HTTP_HEADER_LINE_CAPACITY];
+    size_t line_length;
+    bool status_parsed;
     bool headers_received;
     bool complete;
     bool failed;
@@ -194,15 +205,9 @@ static void close_https_request(https_request_t *request, bool success) {
     request->complete = true;
 }
 
-static bool parse_http_headers(https_request_t *request) {
-    request->headers[request->header_length] = '\0';
-    char *line_end = strstr(request->headers, "\r\n");
-    if (!line_end) {
-        request->failure_reason = "malformed HTTP status line";
-        return false;
-    }
-    *line_end = '\0';
-    char *status_start = strchr(request->headers, ' ');
+/* Parse the HTTP status line already stored (NUL-terminated) in line. */
+static bool parse_http_status_line(https_request_t *request, char *line) {
+    char *status_start = strchr(line, ' ');
     if (!status_start || strlen(status_start) < 4 ||
         !isdigit((unsigned char)status_start[1]) ||
         !isdigit((unsigned char)status_start[2]) ||
@@ -212,59 +217,60 @@ static bool parse_http_headers(https_request_t *request) {
     }
     request->status = (status_start[1] - '0') * 100 +
                       (status_start[2] - '0') * 10 + (status_start[3] - '0');
+    return true;
+}
 
-    char *line = line_end + 2;
-    while (*line) {
-        line_end = strstr(line, "\r\n");
-        if (!line_end) {
-            request->failure_reason = "malformed HTTP header";
-            return false;
-        }
-        if (line_end == line) {
-            break;
-        }
-        *line_end = '\0';
-        char *colon = strchr(line, ':');
-        if (!colon) {
-            request->failure_reason = "malformed HTTP header";
-            return false;
-        }
-        *colon = '\0';
-        char *value = colon + 1;
-        while (*value == ' ' || *value == '\t') {
-            ++value;
-        }
-        if (ascii_equal_case_insensitive(line, "Content-Length")) {
-            if (request->has_content_length || !*value) {
-                request->failure_reason = "invalid HTTP Content-Length";
-                return false;
-            }
-            char *end = NULL;
-            unsigned long parsed = strtoul(value, &end, 10);
-            if (!end || *end != '\0' || parsed > OTA_UF2_MAX_SIZE) {
-                request->failure_reason = "invalid HTTP Content-Length";
-                return false;
-            }
-            request->content_length = (uint32_t)parsed;
-            request->has_content_length = true;
-        } else if (ascii_equal_case_insensitive(line, "Location")) {
-            if (request->location[0] != '\0' || !*value) {
-                request->failure_reason = "invalid redirect Location header";
-                return false;
-            }
-            if (strlen(value) >= sizeof(request->location)) {
-                request->failure_reason =
-                    "redirect URL exceeds supported length";
-                return false;
-            }
-            snprintf(request->location, sizeof(request->location), "%s", value);
-        } else if (ascii_equal_case_insensitive(line, "Transfer-Encoding")) {
-            request->failure_reason = "unsupported HTTP Transfer-Encoding";
-            return false;
-        }
-        line = line_end + 2;
+/*
+ * Parse a single header field line (NUL-terminated, CRLF already stripped).
+ * Only Content-Length, Location, and Transfer-Encoding are acted upon;
+ * every other header is silently discarded.
+ */
+static bool parse_http_header_field(https_request_t *request, char *line) {
+    char *colon = strchr(line, ':');
+    if (!colon) {
+        request->failure_reason = "malformed HTTP header";
+        return false;
     }
+    *colon = '\0';
+    char *value = colon + 1;
+    while (*value == ' ' || *value == '\t') {
+        ++value;
+    }
+    if (ascii_equal_case_insensitive(line, "Content-Length")) {
+        if (request->has_content_length || !*value) {
+            request->failure_reason = "invalid HTTP Content-Length";
+            return false;
+        }
+        char *end = NULL;
+        unsigned long parsed = strtoul(value, &end, 10);
+        if (!end || *end != '\0' || parsed > OTA_UF2_MAX_SIZE) {
+            request->failure_reason = "invalid HTTP Content-Length";
+            return false;
+        }
+        request->content_length = (uint32_t)parsed;
+        request->has_content_length = true;
+    } else if (ascii_equal_case_insensitive(line, "Location")) {
+        if (request->location[0] != '\0' || !*value) {
+            request->failure_reason = "invalid redirect Location header";
+            return false;
+        }
+        if (strlen(value) >= sizeof(request->location)) {
+            request->failure_reason = "redirect URL exceeds supported length";
+            return false;
+        }
+        snprintf(request->location, sizeof(request->location), "%s", value);
+    } else if (ascii_equal_case_insensitive(line, "Transfer-Encoding")) {
+        request->failure_reason = "unsupported HTTP Transfer-Encoding";
+        return false;
+    }
+    return true;
+}
 
+/*
+ * Validate the parsed header block once the blank line has been reached.
+ * Called after all header lines have been processed.
+ */
+static bool validate_http_headers(https_request_t *request) {
     if (request->status == 200) {
         if (!request->has_content_length) {
             request->failure_reason = "HTTP response is missing Content-Length";
@@ -279,25 +285,91 @@ static bool parse_http_headers(https_request_t *request) {
     return false;
 }
 
+/*
+ * Feed incoming TLS bytes into the streaming header parser.
+ *
+ * Header lines are accumulated one at a time in request->header_line (at most
+ * OTA_HTTP_HEADER_LINE_CAPACITY bytes).  Each complete CRLF-terminated line is
+ * parsed immediately and the scratch buffer is reset, so the parser never needs
+ * to hold the entire response header block in memory.  Only the three fields
+ * the OTA client cares about (status, Content-Length, Location) are extracted;
+ * everything else — including large CSP or cookie headers — is discarded once
+ * they exceed the scratch buffer capacity.
+ *
+ * The blank line that separates headers from the body triggers
+ * validate_http_headers() and sets request->headers_received.  Any bytes that
+ * arrive after the blank line are treated as body data.
+ */
 static bool consume_http_bytes(https_request_t *request, const uint8_t *data,
                                size_t length) {
     size_t cursor = 0;
     while (cursor < length && !request->headers_received) {
-        size_t i = cursor++;
-        if (request->header_length + 1 >= sizeof(request->headers)) {
-            request->failure_reason = "HTTP response headers exceed limit";
-            return false;
+        char c = (char)data[cursor++];
+
+        /* Ignore bare \r; the line is delimited by \n. */
+        if (c == '\r') {
+            continue;
         }
-        request->headers[request->header_length++] = (char)data[i];
-        if (request->header_length >= 4 &&
-            memcmp(request->headers + request->header_length - 4, "\r\n\r\n",
-                   4) == 0) {
-            request->header_length -= 2;
-            if (!parse_http_headers(request)) {
+
+        if (c != '\n') {
+            /* Accumulate the character.  +1 reserved for NUL terminator. */
+            if (request->line_length + 1 >= sizeof(request->header_line)) {
+                /*
+                 * The line is longer than our scratch buffer.  For the status
+                 * line or a field we care about this is a protocol error; for
+                 * an oversized field we don't need (e.g. CSP) we can safely
+                 * skip the rest of it by discarding characters until \n.
+                 * Signal the overflow by setting line_length to the sentinel
+                 * value SIZE_MAX so we know to discard until the next newline.
+                 */
+                request->line_length = SIZE_MAX;
+            }
+            if (request->line_length != SIZE_MAX) {
+                request->header_line[request->line_length++] = c;
+            }
+            continue;
+        }
+
+        /* We have a complete line (\n reached). */
+        if (request->line_length == SIZE_MAX) {
+            /* The line was overlong and was being discarded; reset. */
+            if (!request->status_parsed) {
+                /*
+                 * An overlong status line is always a protocol error because
+                 * the status line must fit within OTA_HTTP_HEADER_LINE_CAPACITY.
+                 */
+                request->failure_reason = "HTTP status line exceeds limit";
+                return false;
+            }
+            request->line_length = 0;
+            continue;
+        }
+
+        request->header_line[request->line_length] = '\0';
+
+        if (!request->status_parsed) {
+            /* First line is the HTTP status line. */
+            if (!parse_http_status_line(request, request->header_line)) {
+                return false;
+            }
+            request->status_parsed = true;
+            request->line_length = 0;
+            continue;
+        }
+
+        if (request->line_length == 0) {
+            /* Blank line: end of headers. */
+            if (!validate_http_headers(request)) {
                 return false;
             }
             request->headers_received = true;
+            break;
         }
+
+        if (!parse_http_header_field(request, request->header_line)) {
+            return false;
+        }
+        request->line_length = 0;
     }
 
     size_t body_length = length - cursor;
