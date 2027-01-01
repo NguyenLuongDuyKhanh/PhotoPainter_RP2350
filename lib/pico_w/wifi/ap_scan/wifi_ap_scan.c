@@ -127,7 +127,7 @@ static uint32_t settings_sleep_interval_s;
 
 static const char *ssi_tags[] = {
     "networks", "connection", "upload_result", "ap_ssid", "ap_ip", "files",
-    "action", "wifi_status", "sleep_secs"};
+    "action", "wifi_status", "sleep_secs", "firmware_version"};
 
 static const char *connect_cgi_handler(int index, int parameter_count,
                                        char *parameter_names[],
@@ -792,6 +792,18 @@ static u16_t ssi_handler(int index, char *insert, int insert_length
         /* Current gallery sleep interval in seconds. */
         int written = snprintf(insert, (size_t)insert_length, "%u",
                                (unsigned int)config_get_sleep_interval_s());
+        if (written < 0) {
+            return 0;
+        }
+        if (written >= insert_length) {
+            return (u16_t)(insert_length - 1);
+        }
+        return (u16_t)written;
+    }
+
+    if (index == 9) {
+        int written = snprintf(insert, (size_t)insert_length, "%s",
+                               FIRMWARE_VERSION);
         if (written < 0) {
             return 0;
         }

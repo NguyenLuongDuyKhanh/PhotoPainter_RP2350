@@ -128,6 +128,8 @@ Sanitized filenames use only letters, digits, periods, underscores, and hyphens,
 | 5 | `files` | HTML `<li>` list of `/pic` files |
 | 6 | `action` | File action result string |
 | 7 | `wifi_status` | JSON `{"status":"…","message":"…"}` for join polling |
+| 8 | `sleep_secs` | Current gallery sleep interval in seconds |
+| 9 | `firmware_version` | Compiled firmware semantic version |
 
 Tag 7 (`wifi_status`) is embedded in `wifi.shtml` inside `<script id="wifi-status-data" type="application/json">`. The browser reads it by parsing the page HTML rather than a separate XHR endpoint.
 

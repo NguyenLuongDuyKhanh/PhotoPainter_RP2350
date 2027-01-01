@@ -44,19 +44,11 @@
                     <dt>Device address</dt>
                     <dd><a href="http://<!--#ap_ip-->"><!--#ap_ip--></a></dd>
                 </div>
-            </dl>
-        </section>
-        <section class="card">
-            <div class="card-header">
                 <div>
-                    <h1>Quick actions</h1>
-                    <p class="description">Manage Wi-Fi connections or add an image to the SD card.</p>
+                    <dt>Firmware version</dt>
+                    <dd><!--#firmware_version--></dd>
                 </div>
-            </div>
-            <div class="action-links">
-                <a class="action-link" href="/wifi">Scan for Wi-Fi networks</a>
-                <a class="action-link" href="/images">Manage images</a>
-            </div>
+            </dl>
         </section>
         <section class="card">
             <div class="card-header">
