@@ -241,8 +241,8 @@ void ls2file(const char *dir, const char *path) {
         fr = f_findnext(&dj, &fno); /* Search for next item */
     }
     // f_printf(&fil, "}");
-    // LOG_INFO("The number of file names written is: %d", filNum);
-    // scanFileNum = filNum;
+    LOG_INFO("The number of file names written is: %d", filNum);
+    scanFileNum = filNum;
     fr = f_close(&fil);
     if (FR_OK != fr) {
         LOG_ERROR("f_close error: %s (%d)", FRESULT_str(fr), fr);
@@ -329,7 +329,10 @@ void sdScanDir(void)
 
     ls2file("0:/pic", fileList);
     LOG_DEBUG("ls %s", fileList);
-    run_cat(fileList);
+    /* scanFileNum is set by ls2file; do not call run_cat here because
+     * run_cat would overwrite scanFileNum with its own read count, which
+     * can disagree with the number of entries just written if the file
+     * system has not yet made the new data visible for reading. */
 
     run_unmount();
 }
