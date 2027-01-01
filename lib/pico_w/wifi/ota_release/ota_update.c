@@ -35,9 +35,9 @@
 #define OTA_MANIFEST_MAX_SIZE 1024u
 #define OTA_UF2_MAX_SIZE (4u * 1024u * 1024u)
 #define OTA_HTTP_HEADER_CAPACITY 2048u
-#define OTA_URL_CAPACITY 1024u
+#define OTA_URL_CAPACITY 2048u
 #define OTA_HOST_CAPACITY 160u
-#define OTA_PATH_CAPACITY 850u
+#define OTA_PATH_CAPACITY OTA_URL_CAPACITY
 #define OTA_REDIRECT_LIMIT 4u
 #define OTA_FILE_PATH "0:/firmware/epd.uf2.part"
 #define UF2_BLOCK_SIZE 512u
@@ -81,6 +81,8 @@ typedef struct {
     bool has_content_length;
     size_t body_length;
     char location[OTA_URL_CAPACITY];
+    const char *failure_reason;
+    err_t transport_error;
     http_body_callback_t body_callback;
     void *body_context;
 } https_request_t;
@@ -124,39 +126,50 @@ static bool host_is_allowed(const char *host) {
 }
 
 static bool parse_https_url(const char *url, char *host, size_t host_capacity,
-                            char *path, size_t path_capacity) {
+                            char *path, size_t path_capacity,
+                            const char **failure_reason) {
     static const char scheme[] = "https://";
+    size_t url_length = strlen(url);
+    if (url_length >= OTA_URL_CAPACITY) {
+        *failure_reason = "URL exceeds supported length";
+        return false;
+    }
     if (strncmp(url, scheme, sizeof(scheme) - 1) != 0) {
+        *failure_reason = "redirect URL is not HTTPS";
         return false;
     }
 
     const char *host_start = url + sizeof(scheme) - 1;
     const char *path_start = strchr(host_start, '/');
-    size_t host_length = path_start ? (size_t)(path_start - host_start)
-                                    : strlen(host_start);
+    size_t host_length =
+        path_start ? (size_t)(path_start - host_start) : strlen(host_start);
     if (host_length == 0 || host_length >= host_capacity) {
+        *failure_reason = "invalid or oversized host";
         return false;
     }
     memcpy(host, host_start, host_length);
     host[host_length] = '\0';
 
     if (strchr(host, '@') || strchr(host, '#') || strchr(host, '?')) {
+        *failure_reason = "invalid URL authority";
         return false;
     }
     char *port = strchr(host, ':');
     if (port) {
         if (strcmp(port, ":443") != 0) {
+            *failure_reason = "unsupported HTTPS port";
             return false;
         }
         *port = '\0';
     }
     if (!host_is_allowed(host)) {
+        *failure_reason = "redirect host is not allowed";
         return false;
     }
 
     const char *request_path = path_start ? path_start : "/";
-    if (strchr(request_path, '#') ||
-        strlen(request_path) >= path_capacity) {
+    if (strchr(request_path, '#') || strlen(request_path) >= path_capacity) {
+        *failure_reason = "URL path exceeds supported length";
         return false;
     }
     snprintf(path, path_capacity, "%s", request_path);
@@ -184,6 +197,7 @@ static bool parse_http_headers(https_request_t *request) {
     request->headers[request->header_length] = '\0';
     char *line_end = strstr(request->headers, "\r\n");
     if (!line_end) {
+        request->failure_reason = "malformed HTTP status line";
         return false;
     }
     *line_end = '\0';
@@ -192,16 +206,17 @@ static bool parse_http_headers(https_request_t *request) {
         !isdigit((unsigned char)status_start[1]) ||
         !isdigit((unsigned char)status_start[2]) ||
         !isdigit((unsigned char)status_start[3])) {
+        request->failure_reason = "invalid HTTP status";
         return false;
     }
     request->status = (status_start[1] - '0') * 100 +
-                      (status_start[2] - '0') * 10 +
-                      (status_start[3] - '0');
+                      (status_start[2] - '0') * 10 + (status_start[3] - '0');
 
     char *line = line_end + 2;
     while (*line) {
         line_end = strstr(line, "\r\n");
         if (!line_end) {
+            request->failure_reason = "malformed HTTP header";
             return false;
         }
         if (line_end == line) {
@@ -210,6 +225,7 @@ static bool parse_http_headers(https_request_t *request) {
         *line_end = '\0';
         char *colon = strchr(line, ':');
         if (!colon) {
+            request->failure_reason = "malformed HTTP header";
             return false;
         }
         *colon = '\0';
@@ -219,53 +235,68 @@ static bool parse_http_headers(https_request_t *request) {
         }
         if (ascii_equal_case_insensitive(line, "Content-Length")) {
             if (request->has_content_length || !*value) {
+                request->failure_reason = "invalid HTTP Content-Length";
                 return false;
             }
             char *end = NULL;
             unsigned long parsed = strtoul(value, &end, 10);
             if (!end || *end != '\0' || parsed > OTA_UF2_MAX_SIZE) {
+                request->failure_reason = "invalid HTTP Content-Length";
                 return false;
             }
             request->content_length = (uint32_t)parsed;
             request->has_content_length = true;
         } else if (ascii_equal_case_insensitive(line, "Location")) {
-            if (request->location[0] != '\0' || !*value ||
-                strlen(value) >= sizeof(request->location)) {
+            if (request->location[0] != '\0' || !*value) {
+                request->failure_reason = "invalid redirect Location header";
                 return false;
             }
-            snprintf(request->location, sizeof(request->location), "%s",
-                     value);
+            if (strlen(value) >= sizeof(request->location)) {
+                request->failure_reason =
+                    "redirect URL exceeds supported length";
+                return false;
+            }
+            snprintf(request->location, sizeof(request->location), "%s", value);
         } else if (ascii_equal_case_insensitive(line, "Transfer-Encoding")) {
+            request->failure_reason = "unsupported HTTP Transfer-Encoding";
             return false;
         }
         line = line_end + 2;
     }
 
     if (request->status == 200) {
+        if (!request->has_content_length) {
+            request->failure_reason = "HTTP response is missing Content-Length";
+        }
         return request->has_content_length;
     }
-    return request->status >= 300 && request->status < 400 &&
-           request->location[0] != '\0';
+    if (request->status >= 300 && request->status < 400 &&
+        request->location[0] != '\0') {
+        return true;
+    }
+    request->failure_reason = "unexpected HTTP response status";
+    return false;
 }
 
 static bool consume_http_bytes(https_request_t *request, const uint8_t *data,
                                size_t length) {
     size_t cursor = 0;
     while (cursor < length && !request->headers_received) {
-            size_t i = cursor++;
-            if (request->header_length + 1 >= sizeof(request->headers)) {
+        size_t i = cursor++;
+        if (request->header_length + 1 >= sizeof(request->headers)) {
+            request->failure_reason = "HTTP response headers exceed limit";
+            return false;
+        }
+        request->headers[request->header_length++] = (char)data[i];
+        if (request->header_length >= 4 &&
+            memcmp(request->headers + request->header_length - 4, "\r\n\r\n",
+                   4) == 0) {
+            request->header_length -= 2;
+            if (!parse_http_headers(request)) {
                 return false;
             }
-            request->headers[request->header_length++] = (char)data[i];
-            if (request->header_length >= 4 &&
-                memcmp(request->headers + request->header_length - 4,
-                       "\r\n\r\n", 4) == 0) {
-                request->header_length -= 2;
-                if (!parse_http_headers(request)) {
-                    return false;
-                }
-                request->headers_received = true;
-            }
+            request->headers_received = true;
+        }
     }
 
     size_t body_length = length - cursor;
@@ -276,6 +307,8 @@ static bool consume_http_bytes(https_request_t *request, const uint8_t *data,
         body_length > request->content_length - request->body_length ||
         !request->body_callback(data + cursor, body_length,
                                 request->body_context)) {
+        request->failure_reason =
+            "HTTP body exceeded expected size or sink capacity";
         return false;
     }
     request->body_length += body_length;
@@ -290,10 +323,18 @@ static err_t https_client_recv(void *arg, struct altcp_pcb *pcb,
                        ((request->status == 200 &&
                          request->body_length == request->content_length) ||
                         (request->status >= 300 && request->status < 400));
+        if (!success && !request->failure_reason) {
+            request->failure_reason =
+                err == ERR_OK ? "HTTP response closed before completion"
+                              : "TLS/connection receive error";
+            request->transport_error = err;
+        }
         close_https_request(request, success);
         return ERR_OK;
     }
     if (err != ERR_OK) {
+        request->failure_reason = "TLS/connection receive error";
+        request->transport_error = err;
         pbuf_free(packet);
         close_https_request(request, false);
         return ERR_ABRT;
@@ -302,6 +343,9 @@ static err_t https_client_recv(void *arg, struct altcp_pcb *pcb,
     u16_t received_length = packet->tot_len;
     for (struct pbuf *segment = packet; segment; segment = segment->next) {
         if (!consume_http_bytes(request, segment->payload, segment->len)) {
+            if (!request->failure_reason) {
+                request->failure_reason = "invalid HTTP response";
+            }
             pbuf_free(packet);
             close_https_request(request, false);
             return ERR_ABRT;
@@ -314,30 +358,35 @@ static err_t https_client_recv(void *arg, struct altcp_pcb *pcb,
 
 static err_t https_client_poll(void *arg, struct altcp_pcb *pcb) {
     (void)pcb;
-    close_https_request((https_request_t *)arg, false);
+    https_request_t *request = (https_request_t *)arg;
+    request->failure_reason = "HTTPS request timed out";
+    close_https_request(request, false);
     return ERR_OK;
 }
 
 static void https_client_error(void *arg, err_t err) {
-    (void)err;
     https_request_t *request = (https_request_t *)arg;
     request->pcb = NULL;
     request->failed = true;
     request->complete = true;
+    request->failure_reason = "TLS/connection error";
+    request->transport_error = err;
 }
 
 static err_t https_client_connected(void *arg, struct altcp_pcb *pcb,
                                     err_t err) {
     https_request_t *request = (https_request_t *)arg;
     if (err != ERR_OK) {
+        request->failure_reason = "TLS handshake/connect failed";
+        request->transport_error = err;
         close_https_request(request, false);
         return ERR_OK;
     }
     size_t request_length = strlen(request->request);
-    err_t write_error =
-        altcp_write(pcb, request->request, (u16_t)request_length,
-                    TCP_WRITE_FLAG_COPY);
+    err_t write_error = altcp_write(pcb, request->request,
+                                    (u16_t)request_length, TCP_WRITE_FLAG_COPY);
     if (write_error != ERR_OK || altcp_output(pcb) != ERR_OK) {
+        request->failure_reason = "failed to send HTTPS request";
         close_https_request(request, false);
     }
     return ERR_OK;
@@ -348,12 +397,15 @@ static void https_dns_found(const char *hostname, const ip_addr_t *address,
     (void)hostname;
     https_request_t *request = (https_request_t *)arg;
     if (!address || !request->pcb) {
+        request->failure_reason = "DNS lookup failed";
         close_https_request(request, false);
         return;
     }
-    err_t connect_error = altcp_connect(request->pcb, address, 443,
-                                        https_client_connected);
+    err_t connect_error =
+        altcp_connect(request->pcb, address, 443, https_client_connected);
     if (connect_error != ERR_OK) {
+        request->failure_reason = "failed to start TLS connection";
+        request->transport_error = connect_error;
         close_https_request(request, false);
     }
 }
@@ -366,24 +418,24 @@ static bool https_request_once(struct altcp_tls_config *tls_config,
     result->body_callback = body_callback;
     result->body_context = body_context;
     if (!parse_https_url(url, result->host, sizeof(result->host), result->path,
-                         sizeof(result->path))) {
+                         sizeof(result->path), &result->failure_reason)) {
         return false;
     }
-    int request_length =
-        snprintf(result->request, sizeof(result->request),
-                 "GET %s HTTP/1.1\r\nHost: %s\r\n"
-                 "User-Agent: PhotoPainter-RP2350/%s\r\n"
-                 "Accept: application/octet-stream\r\n"
-                 "Connection: close\r\n\r\n",
-                 result->path, result->host, FIRMWARE_VERSION);
+    int request_length = snprintf(result->request, sizeof(result->request),
+                                  "GET %s HTTP/1.1\r\nHost: %s\r\n"
+                                  "User-Agent: PhotoPainter-RP2350/%s\r\n"
+                                  "Accept: application/octet-stream\r\n"
+                                  "Connection: close\r\n\r\n",
+                                  result->path, result->host, FIRMWARE_VERSION);
     if (request_length < 0 ||
         (size_t)request_length >= sizeof(result->request)) {
+        result->failure_reason = "HTTP request exceeds supported length";
         return false;
     }
 
     result->pcb = altcp_tls_new(tls_config, IPADDR_TYPE_ANY);
     if (!result->pcb) {
-        LOG_ERROR("Unable to allocate HTTPS connection");
+        result->failure_reason = "unable to allocate TLS connection";
         return false;
     }
     altcp_arg(result->pcb, result);
@@ -392,6 +444,7 @@ static bool https_request_once(struct altcp_tls_config *tls_config,
     altcp_err(result->pcb, https_client_error);
     if (mbedtls_ssl_set_hostname(altcp_tls_context(result->pcb),
                                  result->host) != 0) {
+        result->failure_reason = "TLS hostname setup failed";
         close_https_request(result, false);
         return false;
     }
@@ -403,6 +456,8 @@ static bool https_request_once(struct altcp_tls_config *tls_config,
     if (dns_error == ERR_OK) {
         https_dns_found(result->host, &address, result);
     } else if (dns_error != ERR_INPROGRESS) {
+        result->failure_reason = "DNS lookup could not be started";
+        result->transport_error = dns_error;
         close_https_request(result, false);
     }
     cyw43_arch_lwip_end();
@@ -417,8 +472,9 @@ static bool https_request_once(struct altcp_tls_config *tls_config,
 static bool https_get(struct altcp_tls_config *tls_config, const char *url,
                       http_body_callback_t body_callback, void *body_context,
                       uint32_t expected_length) {
-    char current_url[OTA_URL_CAPACITY];
+    static char current_url[OTA_URL_CAPACITY];
     if (strlen(url) >= sizeof(current_url)) {
+        LOG_ERROR("Initial OTA URL exceeds supported length");
         return false;
     }
     snprintf(current_url, sizeof(current_url), "%s", url);
@@ -428,7 +484,18 @@ static bool https_get(struct altcp_tls_config *tls_config, const char *url,
         static https_request_t response;
         if (!https_request_once(tls_config, current_url, body_callback,
                                 body_context, &response)) {
-            LOG_ERROR("HTTPS request failed for %s", current_url);
+            LOG_ERROR("HTTPS request failed at redirect %u (%s, URL length %u)",
+                      redirect,
+                      response.failure_reason ? response.failure_reason
+                                              : "unknown transport error",
+                      (unsigned int)strlen(current_url));
+            if (response.transport_error != ERR_OK) {
+                LOG_ERROR("lwIP HTTPS error code: %d",
+                          (int)response.transport_error);
+            }
+            if (response.status != 0) {
+                LOG_ERROR("HTTPS server returned status %d", response.status);
+            }
             return false;
         }
         if (response.status == 200) {
@@ -438,18 +505,26 @@ static bool https_get(struct altcp_tls_config *tls_config, const char *url,
             }
             if (response.content_length != expected_length ||
                 response.body_length != expected_length) {
-                LOG_ERROR("HTTPS body length mismatch (%u expected, %u received)",
-                          (unsigned int)expected_length,
-                          (unsigned int)response.body_length);
+                LOG_ERROR(
+                    "HTTPS body length mismatch (%u expected, %u received)",
+                    (unsigned int)expected_length,
+                    (unsigned int)response.body_length);
                 return false;
             }
             return true;
         }
-        if (response.status < 300 || response.status >= 400 ||
-            redirect == OTA_REDIRECT_LIMIT ||
-            strlen(response.location) >= sizeof(current_url)) {
-            LOG_ERROR("Unexpected HTTPS response status %d",
-                      response.status);
+        if (response.status < 300 || response.status >= 400) {
+            LOG_ERROR("Unexpected HTTPS response status %d", response.status);
+            return false;
+        }
+        if (redirect == OTA_REDIRECT_LIMIT) {
+            LOG_ERROR("HTTPS redirect limit exceeded");
+            return false;
+        }
+        size_t location_length = strlen(response.location);
+        if (location_length >= sizeof(current_url)) {
+            LOG_ERROR("HTTPS redirect URL exceeds supported length (%u bytes)",
+                      (unsigned int)location_length);
             return false;
         }
         snprintf(current_url, sizeof(current_url), "%s", response.location);
