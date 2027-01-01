@@ -3,6 +3,7 @@
 #include "pico/stdlib.h"
 #include "hw_config.h"
 #include "log.h"
+#include "json_sample.h"
 
 #include <stdio.h>
 #include <stdlib.h> // malloc() free()
@@ -367,113 +368,41 @@ void fil2array(int index)
 
 /* 
     function: 
-        Set the image index number, will be written to the index file
-    parameter: 
-        index: Picture index number
-*/
-static void setPathIndex(int index)
-{
-    FRESULT fr; /* Return value */
-    FIL fil;
-    UINT br;
-
-    run_mount();
-
-    fr =  f_open(&fil, "index.txt", FA_OPEN_ALWAYS | FA_WRITE);
-    if(FR_OK != fr && FR_EXIST != fr) {
-        LOG_ERROR("setPathIndex open error");
-        run_unmount();
-        return;
-    }
-    f_printf(&fil, "%d\r\n", index);
-    LOG_INFO("set index is %d", index);
-
-    f_close(&fil);
-    run_unmount();
-}
-
-/* 
-    function: 
-        Gets the current index number from the index file
-    parameter: 
-        none
-    return: 
-        Picture index number
-*/
-static int getPathIndex(void)
-{
-    int index = 0;
-    char indexs[10];
-    FRESULT fr; /* Return value */
-    FIL fil;
-
-    run_mount();
-
-    fr =  f_open(&fil, "index.txt", FA_READ);
-    if(FR_OK != fr && FR_EXIST != fr) {
-        LOG_ERROR("getPathIndex open error");
-        run_unmount();
-        return 0;
-    }
-    f_gets(indexs, 10, &fil);
-    sscanf(indexs, "%d", &index);   // char to int
-    if(index > scanFileNum) 
-    {
-        index = 1;
-        LOG_ERROR("get index over scanFileNum");
-    }
-    if(index < 1)
-    {
-        index = 1;
-        LOG_ERROR("get index over one");
-    }
-    LOG_INFO("get index is %d", index);
-    
-    f_close(&fil);
-    run_unmount();
-    
-    return index;
-}
-
-/* 
-    function: 
         Set the image path according to the current image index number
     parameter: 
         none
 */
 void setFilePath(void)
 {
-    int index = 1;
+    int index = config_get_pic_index();
+    if (index > scanFileNum) {
+        LOG_ERROR("Stored pic index %d exceeds scanFileNum %d; resetting to 1",
+                  index, scanFileNum);
+        index = 1;
+    }
 
-    if(isFileExist("index.txt")) {
-        LOG_INFO("index.txt is exist");
-        index = getPathIndex();
-    }
-    else {
-        LOG_INFO("create and set index 0");
-        setPathIndex(1);
-    }
-    
     fil2array(index);
-    LOG_INFO("setFilePath is %s", pathName);
+    trim_line_endings(pathName);
+    LOG_INFO("setFilePath is %s (index %d)", pathName, index);
 }
 
 /* 
     function: 
-        Update the image index. Update the image index after the image refresh is successful
+        Update the image index. Called after a successful display refresh.
     parameter: 
         none
 */
 void updatePathIndex(void)
 {
-    int index = 1;
-
-    index = getPathIndex();
+    int index = config_get_pic_index();
     index++;
-    if(index > scanFileNum)
+    if (index > scanFileNum) {
         index = 1;
-    setPathIndex(index);
-    LOG_INFO("updatePathIndex index is %d", index);
+    }
+    if (config_save_pic_index(index) != 0) {
+        LOG_ERROR("Failed to save pic index %d", index);
+    }
+    LOG_INFO("updatePathIndex: index is now %d", index);
 }
 
 /* 

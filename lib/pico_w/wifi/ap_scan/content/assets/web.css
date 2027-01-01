@@ -343,3 +343,32 @@ code { color: #858e97; font-family: ui-monospace, SFMono-Regular, Menlo, monospa
     .network-actions { flex-wrap: wrap; }
     .overlay-card { padding: 18px 16px; }
 }
+
+/* ── Gallery settings form ───────────────────────────────────────── */
+.settings-form { margin-top: 18px; }
+.settings-label { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.settings-row { display: flex; gap: 10px; align-items: center; }
+.settings-input {
+    width: 110px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--text);
+    font: inherit;
+    font-size: 15px;
+}
+.settings-input:focus { outline: 2px solid var(--green-dark); outline-offset: 0; }
+.settings-save {
+    padding: 8px 14px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--green);
+    color: #fff;
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+}
+.settings-save:hover { background: var(--green-dark); }
+.settings-save:focus-visible { outline: 2px solid var(--green-dark); outline-offset: 2px; }
+.settings-hint { margin: 8px 0 0; color: var(--muted); font-size: 12px; }

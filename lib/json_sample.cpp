@@ -7,7 +7,8 @@
  *       { "ssid": "...", "password": "..." },
  *       ...
  *     ],
- *     "ntp_epoch": 0
+ *     "ntp_epoch": 0,
+ *     "sleep_interval_s": 60
  *   }
  *
  * The file is created with defaults if it does not exist.
@@ -38,6 +39,8 @@ struct saved_wifi_credential_t {
 
 static std::vector<saved_wifi_credential_t> saved_wifi_credentials;
 static time_t cached_ntp_epoch;
+static uint32_t cached_sleep_interval_s = 60u;
+static int cached_pic_index = 1;
 static bool config_loaded;
 
 /* ------------------------------------------------------------------ */
@@ -118,8 +121,10 @@ static nlohmann::json build_config_doc(void)
         wifi_array.push_back({{"ssid", cred.ssid}, {"password", cred.password}});
     }
     return nlohmann::json{
-        {"saved_wifi", wifi_array},
-        {"ntp_epoch",  static_cast<long long>(cached_ntp_epoch)}
+        {"saved_wifi",       wifi_array},
+        {"ntp_epoch",        static_cast<long long>(cached_ntp_epoch)},
+        {"sleep_interval_s", static_cast<unsigned int>(cached_sleep_interval_s)},
+        {"pic_index",        cached_pic_index}
     };
 }
 
@@ -131,6 +136,8 @@ int config_init(void)
 {
     saved_wifi_credentials.clear();
     cached_ntp_epoch = 0;
+    cached_sleep_interval_s = 60u;
+    cached_pic_index = 1;
     config_loaded = false;
 
     sd_card_t *card = sd_get_by_num(0);
@@ -251,6 +258,26 @@ int config_init(void)
             cached_ntp_epoch = static_cast<time_t>(epoch_ll);
             LOG_INFO("Loaded cached NTP epoch %lld from %s",
                      epoch_ll, CONFIG_PATH);
+        }
+    }
+
+    /* ---- Load sleep_interval_s ---- */
+    if (doc.contains("sleep_interval_s") &&
+        doc["sleep_interval_s"].is_number_unsigned()) {
+        uint32_t s = doc["sleep_interval_s"].get<uint32_t>();
+        if (s >= 1u && s <= 86400u) {
+            cached_sleep_interval_s = s;
+            LOG_INFO("Loaded gallery sleep interval %u s from %s",
+                     (unsigned int)s, CONFIG_PATH);
+        }
+    }
+
+    /* ---- Load pic_index ---- */
+    if (doc.contains("pic_index") && doc["pic_index"].is_number_integer()) {
+        int idx = doc["pic_index"].get<int>();
+        if (idx >= 1) {
+            cached_pic_index = idx;
+            LOG_INFO("Loaded pic index %d from %s", idx, CONFIG_PATH);
         }
     }
 
@@ -421,6 +448,83 @@ int config_forget_wifi(const char *ssid)
     int write_result = write_config(card, doc);
     if (write_result == 0) {
         LOG_INFO("Removed saved Wi-Fi credential for SSID: %s", ssid);
+    }
+    return unmount_card(card, write_result);
+}
+
+uint32_t config_get_sleep_interval_s(void)
+{
+    return cached_sleep_interval_s;
+}
+
+int config_save_sleep_interval_s(uint32_t seconds)
+{
+    if (seconds < 1u) {
+        seconds = 1u;
+    } else if (seconds > 86400u) {
+        seconds = 86400u;
+    }
+
+    cached_sleep_interval_s = seconds;
+
+    if (!config_loaded) {
+        return 0;
+    }
+
+    sd_card_t *card = sd_get_by_num(0);
+    if (card == nullptr) {
+        LOG_ERROR("No SD card is configured");
+        return -1;
+    }
+
+    FRESULT result = mount_card(card);
+    if (result != FR_OK) {
+        LOG_ERROR("f_mount error: %s (%d)", FRESULT_str(result), result);
+        return -1;
+    }
+
+    const nlohmann::json doc = build_config_doc();
+    int write_result = write_config(card, doc);
+    if (write_result == 0) {
+        LOG_INFO("Saved gallery sleep interval %u s to %s",
+                 (unsigned int)seconds, CONFIG_PATH);
+    }
+    return unmount_card(card, write_result);
+}
+
+int config_get_pic_index(void)
+{
+    return cached_pic_index;
+}
+
+int config_save_pic_index(int index)
+{
+    if (index < 1) {
+        index = 1;
+    }
+
+    cached_pic_index = index;
+
+    if (!config_loaded) {
+        return 0;
+    }
+
+    sd_card_t *card = sd_get_by_num(0);
+    if (card == nullptr) {
+        LOG_ERROR("No SD card is configured");
+        return -1;
+    }
+
+    FRESULT result = mount_card(card);
+    if (result != FR_OK) {
+        LOG_ERROR("f_mount error: %s (%d)", FRESULT_str(result), result);
+        return -1;
+    }
+
+    const nlohmann::json doc = build_config_doc();
+    int write_result = write_config(card, doc);
+    if (write_result == 0) {
+        LOG_INFO("Saved pic index %d to %s", index, CONFIG_PATH);
     }
     return unmount_card(card, write_result);
 }

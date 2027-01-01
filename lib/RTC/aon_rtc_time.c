@@ -8,7 +8,7 @@
 #define AWAKE_TIME_MS 10000
 #endif
 
-#define SLEEP_TIME_1MINUTE_MS (60 * 1000)
+#define SLEEP_TIME_MIN_MS 1000u
 
 static uint32_t __persistent_data(run_count);
 static bool __persistent_data(aon_timer_started);
@@ -32,8 +32,12 @@ bool rtc_set_system_time_from_ntp(time_t epoch)
     return true;
 }
 
-void rtc_timer_set(void)
+void rtc_timer_set(uint32_t sleep_duration_ms)
 {
+    if (sleep_duration_ms < SLEEP_TIME_MIN_MS) {
+        sleep_duration_ms = SLEEP_TIME_MIN_MS;
+    }
+
     LOG_INFO("Current time: %llu", (unsigned long long)aon_timer_get_absolute_time());
     if (!aon_timer_started) {
         if (!aon_timer_is_running() && !low_power_start_aon_timer()) {
@@ -51,8 +55,8 @@ void rtc_timer_set(void)
     LOG_INFO("Awake for %dms", AWAKE_TIME_MS);
     sleep_ms(AWAKE_TIME_MS);
 
-    LOG_INFO("Low power for %dms", SLEEP_TIME_1MINUTE_MS);
-    int rc = low_power_pstate_for_ms(SLEEP_TIME_1MINUTE_MS, NULL, NULL);
+    LOG_INFO("Low power for %ums", (unsigned int)sleep_duration_ms);
+    int rc = low_power_pstate_for_ms(sleep_duration_ms, NULL, NULL);
     LOG_ERROR("low_power_pstate_for_ms returned error %d", rc);
     hard_assert(false);
 }

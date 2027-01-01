@@ -58,6 +58,23 @@
                 <a class="action-link" href="/images">Manage images</a>
             </div>
         </section>
+        <section class="card">
+            <div class="card-header">
+                <div>
+                    <h1>Gallery settings</h1>
+                    <p class="description">How long the device sleeps between pictures in Gallery mode.</p>
+                </div>
+            </div>
+            <form class="settings-form" action="/settings.cgi" method="get">
+                <label class="settings-label" for="sleep_secs">Sleep between pictures (seconds)</label>
+                <div class="settings-row">
+                    <input class="settings-input" type="number" id="sleep_secs" name="sleep_secs"
+                           min="1" max="86400" required value="<!--#sleep_secs-->">
+                    <button class="settings-save" type="submit">Save</button>
+                </div>
+                <p class="settings-hint">Minimum 1 s &middot; Maximum 86400 s (24 h). Takes effect on the next wake cycle.</p>
+            </form>
+        </section>
         <footer class="footer">PhotoPainter &middot; Local Wi-Fi setup</footer>
     </main>
 </body>

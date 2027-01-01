@@ -71,6 +71,8 @@ endif()
 
 add_compile_definitions(LOG_LEVEL=${LOG_LEVEL_VALUE})
 
+set(PICO_MBEDTLS_CONFIG_FILE
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib/pico_w/wifi/ota_release/mbedtls_config.h")
 pico_sdk_init()
 
 # add a compilation subdirectory
@@ -109,7 +111,13 @@ main.c
 lib/json_sample.cpp
 )
 target_include_directories(epd PRIVATE lib)
+target_include_directories(epd BEFORE PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib/pico_w/wifi/ota_release")
 target_compile_definitions(epd PRIVATE LWIP_MDNS_RESPONDER=1 MDNS_MAX_SERVICES=1 LWIP_IGMP=1 LWIP_NUM_NETIF_CLIENT_DATA=1)
+target_compile_definitions(epd PRIVATE
+    PICO_CRT0_IMAGE_TYPE_TBYB=1
+    ALTCP_MBEDTLS_AUTHMODE=MBEDTLS_SSL_VERIFY_REQUIRED
+)
 set_source_files_properties(lib/json_sample.cpp PROPERTIES
     COMPILE_DEFINITIONS JSON_NOEXCEPTION)
 
@@ -135,6 +143,7 @@ target_link_libraries(
     Logger
     FatFs_SPI 
     picow_ap_scan
+    picow_ota_release
     picow_ntp_client_poll 
     haw_mpu6050 
     nlohmann_json

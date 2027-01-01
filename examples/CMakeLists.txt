@@ -6,6 +6,7 @@ include_directories(../lib/Config)
 include_directories(../lib/GUI)
 include_directories(../lib/e-Paper)
 include_directories(../lib/Logger)
+include_directories(../lib)
 include_directories(./lib/FatFs_SPI/**)
 
 # Generate the link library

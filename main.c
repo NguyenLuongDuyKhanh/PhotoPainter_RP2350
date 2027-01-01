@@ -10,15 +10,19 @@
 #include "ap_scan/wifi_ap_scan.h"
 #include "wifi_ap_setup_display.h"
 #include "lvgl_clock.h"
+#include "ota_update.h"
 
 #include <time.h>
 #include "log.h"
+#include "boot/bootrom_constants.h"
+#include "pico/bootrom.h"
 extern const char *fileList;
 extern char pathName[];
 
 #define enChargingRtc 0
 // inline constexpr uint8_t SPI_READ_ERROR_OFR        = 1 << 3; ///< Out of Range
-inline constexpr uint8_t NTP_CLOCK_HOLD_MS = 60*1000;
+//inline constexpr uint8_t 
+#define NTP_CLOCK_HOLD_MS  60*1000
 
 /*
 Mode 0: Automatically get pic folder names and sort them
@@ -84,6 +88,21 @@ bool ntp_get_time(const char *ssid, const char *password, time_t *result) {
     }
 }
 
+static void confirm_flash_update_boot(void)
+{
+    if (rom_get_last_boot_type() != BOOT_TYPE_FLASH_UPDATE) {
+        return;
+    }
+
+    uint8_t workarea[4 * 1024] __attribute__((aligned(4)));
+    int result = rom_explicit_buy(workarea, sizeof(workarea));
+    if (result != BOOTROM_OK) {
+        LOG_ERROR("Unable to confirm OTA firmware image (%d)", result);
+    } else {
+        LOG_INFO("OTA firmware image passed early startup checks");
+    }
+}
+
 int main(void)
 {
     Time_data Time = {2024-2000, 3, 31, 0, 0, 0};
@@ -96,6 +115,7 @@ int main(void)
     if(DEV_Module_Init() != 0) {  // DEV init
         return -1;
     }
+    confirm_flash_update_boot();
     PCF85063_init();    // RTC init
     char isCard = !sdTest();
     if (log_start() != 0) {
@@ -107,9 +127,11 @@ int main(void)
 
     char selected_ssid[33];
     char selected_password[65];
+    bool update_requested = false;
     bool selected_wifi =
         wifi_ap_scan_wait_for_client(selected_ssid, sizeof(selected_ssid),
                                      selected_password, sizeof(selected_password),
+                                     &update_requested,
                                      show_wifi_ap_setup);
 
     LOG_DEBUG("Successfully test log main() start");
@@ -139,10 +161,21 @@ int main(void)
         if (log_set_ntp_time(ntp_epoch) != 0) {
             LOG_ERROR("Failed to persist the NTP time cache");
         }
+        if (update_requested && selected_wifi) {
+            ota_update_result_t update_result =
+                ota_update_run(selected_ssid, selected_password, ntp_epoch);
+            if (update_result == OTA_UPDATE_FAILED) {
+                LOG_ERROR("OTA update failed; continuing normal startup");
+            } else if (update_result == OTA_UPDATE_CURRENT) {
+                LOG_INFO("Firmware is already up to date");
+            }
+        }
         if (display_ntp_clock(ntp_epoch)) {
             LOG_INFO("Holding NTP clock on e-paper for %u ms", NTP_CLOCK_HOLD_MS);
             sleep_ms(NTP_CLOCK_HOLD_MS);
         }
+    } else if (update_requested) {
+        LOG_ERROR("OTA update skipped because NTP time is unavailable");
     }
     if(isCard)
     {
@@ -165,7 +198,9 @@ int main(void)
     
     watchdog_disable();
     LOG_INFO("watch dog disabled and power off ...");
-    rtc_timer_set();
+    uint32_t sleep_s = config_get_sleep_interval_s();
+    LOG_INFO("Gallery sleep interval: %u s", (unsigned int)sleep_s);
+    rtc_timer_set(sleep_s * 1000u);
     powerOff(); // BAT off
 
     return 0;

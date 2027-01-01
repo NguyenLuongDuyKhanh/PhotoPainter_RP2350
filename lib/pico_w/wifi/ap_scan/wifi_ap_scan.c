@@ -103,6 +103,7 @@ static unsigned int omitted_pic_file_count;
 static uint32_t pic_file_generation;
 static bool scan_started;
 static bool connect_requested;
+static bool requested_update;
 static size_t requested_credential_index;
 static volatile connection_status_t connection_status;
 static absolute_time_t next_scan_time;
@@ -121,9 +122,12 @@ static bool forget_requested;
 static char forget_ssid[33];
 static volatile bool ap_should_stop;
 
+static bool settings_save_requested;
+static uint32_t settings_sleep_interval_s;
+
 static const char *ssi_tags[] = {
     "networks", "connection", "upload_result", "ap_ssid", "ap_ip", "files",
-    "action", "wifi_status"};
+    "action", "wifi_status", "sleep_secs"};
 
 static const char *connect_cgi_handler(int index, int parameter_count,
                                        char *parameter_names[],
@@ -143,6 +147,9 @@ static const char *images_page_cgi_handler(int index, int parameter_count,
 static const char *delete_image_cgi_handler(int index, int parameter_count,
                                             char *parameter_names[],
                                             char *parameter_values[]);
+static const char *settings_cgi_handler(int index, int parameter_count,
+                                        char *parameter_names[],
+                                        char *parameter_values[]);
 static bool extract_upload_filename(const char *request, size_t request_length,
                                    char *filename, size_t filename_capacity,
                                    bool raw);
@@ -158,7 +165,8 @@ static tCGI cgi_handlers[] = {
     {"/forget.cgi", forget_cgi_handler},
     {"/wifi", wifi_page_cgi_handler},
     {"/images", images_page_cgi_handler},
-    {"/delete_image.cgi", delete_image_cgi_handler}
+    {"/delete_image.cgi", delete_image_cgi_handler},
+    {"/settings.cgi", settings_cgi_handler}
 };
 
 static void append_escaped_ssid(const uint8_t *ssid, uint8_t ssid_length);
@@ -575,7 +583,10 @@ static void finish_scan(void) {
                         &pending_results_length,
                         "<form class=\"connect-form\" action=\"/connect.cgi\" method=\"get\">"
                         "<input type=\"hidden\" name=\"network\" value=\"%u\">"
-                        "<button type=\"submit\" class=\"btn-connect\">Connect</button>"
+                        "<button type=\"submit\" name=\"action\" value=\"connect\" "
+                        "class=\"btn-connect\">Connect</button>"
+                        "<button type=\"submit\" name=\"action\" value=\"update\" "
+                        "class=\"btn-connect\">Connect &amp; update</button>"
                         "</form>",
                         (unsigned int)saved_credential_index);
             /* Forget button */
@@ -777,6 +788,19 @@ static u16_t ssi_handler(int index, char *insert, int insert_length
         return (u16_t)written;
     }
 
+    if (index == 8) {
+        /* Current gallery sleep interval in seconds. */
+        int written = snprintf(insert, (size_t)insert_length, "%u",
+                               (unsigned int)config_get_sleep_interval_s());
+        if (written < 0) {
+            return 0;
+        }
+        if (written >= insert_length) {
+            return (u16_t)(insert_length - 1);
+        }
+        return (u16_t)written;
+    }
+
     if (index != 0 && index != 5) {
         return 0;
     }
@@ -815,11 +839,29 @@ static const char *connect_cgi_handler(int index, int parameter_count,
     (void)index;
     bool found_network = false;
     bool valid_network = true;
+    bool found_action = false;
+    bool update = false;
     size_t credential_index = 0;
 
     for (int i = 0; i < parameter_count; ++i) {
-        if (!parameter_names[i] ||
-            strcmp(parameter_names[i], "network") != 0) {
+        if (!parameter_names[i]) {
+            continue;
+        }
+        if (strcmp(parameter_names[i], "action") == 0) {
+            if (found_action || !parameter_values[i]) {
+                valid_network = false;
+                break;
+            }
+            found_action = true;
+            if (strcmp(parameter_values[i], "update") == 0) {
+                update = true;
+            } else if (strcmp(parameter_values[i], "connect") != 0) {
+                valid_network = false;
+                break;
+            }
+            continue;
+        }
+        if (strcmp(parameter_names[i], "network") != 0) {
             continue;
         }
         if (found_network || parameter_values[i] == NULL ||
@@ -853,6 +895,7 @@ static const char *connect_cgi_handler(int index, int parameter_count,
 
     if (!connect_requested) {
         requested_credential_index = credential_index;
+        requested_update = update;
         connect_requested = true;
         connection_status = CONNECTION_STATUS_CONNECTING;
     }
@@ -1747,9 +1790,60 @@ static bool handle_join_request(char *selected_ssid, size_t ssid_capacity,
     return true;
 }
 
+static const char *settings_cgi_handler(int index, int parameter_count,
+                                        char *parameter_names[],
+                                        char *parameter_values[]) {
+    (void)index;
+
+    bool found_secs = false;
+    bool valid = true;
+    uint32_t secs = 0;
+
+    for (int i = 0; i < parameter_count && valid; ++i) {
+        if (!parameter_names[i]) {
+            continue;
+        }
+        if (strcmp(parameter_names[i], "sleep_secs") == 0) {
+            if (found_secs || parameter_values[i] == NULL ||
+                parameter_values[i][0] == '\0') {
+                valid = false;
+                break;
+            }
+            found_secs = true;
+            for (const char *d = parameter_values[i]; *d != '\0'; ++d) {
+                if (*d < '0' || *d > '9') {
+                    valid = false;
+                    break;
+                }
+                uint32_t next = (uint32_t)(*d - '0');
+                if (secs > (86400u - next) / 10u) {
+                    secs = 86400u;
+                    while (*(d + 1) != '\0') { ++d; }
+                    break;
+                }
+                secs = secs * 10u + next;
+            }
+        }
+    }
+
+    if (!found_secs || !valid || secs < 1u) {
+        return "/index.shtml";
+    }
+    if (secs > 86400u) {
+        secs = 86400u;
+    }
+
+    if (!settings_save_requested) {
+        settings_sleep_interval_s = secs;
+        settings_save_requested = true;
+    }
+    return "/index.shtml";
+}
+
 static bool serve_scan_page(char *selected_ssid, size_t ssid_capacity,
                             char *selected_password,
-                            size_t password_capacity) {
+                            size_t password_capacity,
+                            bool *update_requested) {
     if (config_init() != 0) {
         LOG_ERROR("Unable to load configuration.json; continuing with Wi-Fi scan page");
     }
@@ -1785,6 +1879,17 @@ static bool serve_scan_page(char *selected_ssid, size_t ssid_capacity,
             }
         }
 
+        /* Handle gallery sleep-interval save requests. */
+        if (settings_save_requested) {
+            settings_save_requested = false;
+            if (config_save_sleep_interval_s(settings_sleep_interval_s) == 0) {
+                LOG_INFO("Gallery sleep interval updated to %u s",
+                         (unsigned int)settings_sleep_interval_s);
+            } else {
+                LOG_ERROR("Failed to save gallery sleep interval");
+            }
+        }
+
         /* Handle "join" requests (new SSID + password from browser). */
         if (join_requested &&
             (!scan_started || !cyw43_wifi_scan_active(&cyw43_state))) {
@@ -1804,10 +1909,12 @@ static bool serve_scan_page(char *selected_ssid, size_t ssid_capacity,
                 finish_scan();
             }
             size_t credential_index = requested_credential_index;
+            bool request_update = requested_update;
             connect_requested = false;
             if (connect_saved_network(credential_index, selected_ssid,
                                       ssid_capacity, selected_password,
                                       password_capacity)) {
+                *update_requested = request_update;
                 return true;
             }
         }
@@ -1826,21 +1933,26 @@ static bool serve_scan_page(char *selected_ssid, size_t ssid_capacity,
 bool wifi_ap_scan_wait_for_client(char *selected_ssid, size_t ssid_capacity,
                                   char *selected_password,
                                   size_t password_capacity,
+                                  bool *update_requested,
                                   wifi_ap_scan_ready_callback on_ap_ready) {
     if (!selected_ssid || !selected_password || ssid_capacity == 0 ||
-        password_capacity == 0 || !on_ap_ready) {
+        password_capacity == 0 || !update_requested || !on_ap_ready) {
         LOG_ERROR("Wi-Fi setup requires credential output buffers and an AP-ready callback");
         return false;
     }
     selected_ssid[0] = '\0';
     selected_password[0] = '\0';
+    *update_requested = false;
     connect_requested = false;
+    requested_update = false;
     connection_status = CONNECTION_STATUS_IDLE;
     join_requested = false;
     forget_requested = false;
     join_status = JOIN_STATUS_IDLE;
     join_status_message[0] = '\0';
     ap_should_stop = false;
+    settings_save_requested = false;
+    settings_sleep_interval_s = 0;
 
     if (cyw43_arch_init()) {
         LOG_ERROR("Failed to initialize Wi-Fi; continuing normal startup");
@@ -1883,7 +1995,8 @@ bool wifi_ap_scan_wait_for_client(char *selected_ssid, size_t ssid_capacity,
         cyw43_arch_poll();
         if (connected_client_count() > 0) {
             if (serve_scan_page(selected_ssid, ssid_capacity,
-                                selected_password, password_capacity)) {
+                                selected_password, password_capacity,
+                                update_requested)) {
                 dns_server_deinit(&dns_server);
                 dhcp_server_deinit(&dhcp_server);
                 cyw43_arch_disable_ap_mode();

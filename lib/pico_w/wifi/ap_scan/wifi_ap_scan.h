@@ -11,6 +11,7 @@ typedef void (*wifi_ap_scan_ready_callback)(const char *ssid,
 bool wifi_ap_scan_wait_for_client(char *selected_ssid, size_t ssid_capacity,
                                  char *selected_password,
                                  size_t password_capacity,
+                                 bool *update_requested,
                                  wifi_ap_scan_ready_callback on_ap_ready);
 
 #endif

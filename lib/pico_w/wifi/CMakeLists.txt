@@ -3,6 +3,7 @@ set(WIFI_PASSWORD "${WIFI_PASSWORD}" CACHE INTERNAL "WiFi password for examples"
 
 add_subdirectory(ap_scan)
 add_subdirectory(ntp_client)
+add_subdirectory(ota_release)
 
 # add_subdirectory_exclude_platforms(blink)
 # add_subdirectory_exclude_platforms(wifi_scan)
