@@ -36,6 +36,7 @@
 #define OTA_UF2_MAX_SIZE (4u * 1024u * 1024u)
 #define OTA_HTTP_HEADER_CAPACITY 2048u
 #define OTA_URL_CAPACITY 2048u
+#define OTA_LOG_URL_MAX_LENGTH 160u
 #define OTA_HOST_CAPACITY 160u
 #define OTA_PATH_CAPACITY OTA_URL_CAPACITY
 #define OTA_REDIRECT_LIMIT 4u
@@ -469,6 +470,17 @@ static bool https_request_once(struct altcp_tls_config *tls_config,
     return !result->failed;
 }
 
+static void log_https_request_url(const char *url) {
+    const char *query = strchr(url, '?');
+    size_t url_length = query ? (size_t)(query - url) : strlen(url);
+    bool truncated = url_length > OTA_LOG_URL_MAX_LENGTH;
+    if (truncated) {
+        url_length = OTA_LOG_URL_MAX_LENGTH;
+    }
+    LOG_ERROR("HTTPS request URL: %.*s%s%s", (int)url_length, url,
+              truncated ? "..." : "", query ? "?<redacted>" : "");
+}
+
 static bool https_get(struct altcp_tls_config *tls_config, const char *url,
                       http_body_callback_t body_callback, void *body_context,
                       uint32_t expected_length) {
@@ -484,6 +496,7 @@ static bool https_get(struct altcp_tls_config *tls_config, const char *url,
         static https_request_t response;
         if (!https_request_once(tls_config, current_url, body_callback,
                                 body_context, &response)) {
+            log_https_request_url(current_url);
             LOG_ERROR("HTTPS request failed at redirect %u (%s, URL length %u)",
                       redirect,
                       response.failure_reason ? response.failure_reason

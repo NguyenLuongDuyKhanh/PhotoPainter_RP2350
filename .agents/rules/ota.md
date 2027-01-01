@@ -27,9 +27,9 @@ The firmware confirms the OTA image in `confirm_flash_update_boot()` in `main.c`
 The user selects **Connect & update** on the web dashboard instead of **Connect**. OTA requires a successful NTP sync (for HTTPS certificate date checks); `update_requested` is ignored if NTP fails. The OTA flow runs in `lib/pico_w/wifi/ota_release/ota_update.c`.
 
 GitHub's `releases/latest/download` URLs redirect to signed asset URLs. The
-HTTPS client allows up to 2048 bytes for those URLs and reports redirect,
-URL-validation, TLS, DNS, timeout, and HTTP response failures without logging
-the signed query string.
+HTTPS client allows up to 2048 bytes for those URLs and logs the current
+request URL when an HTTPS request attempt fails. Logged URLs are capped at 160
+characters and omit query strings to avoid exposing signed asset credentials.
 
 After OTA completes or fails, the firmware continues the normal NTP clock and photo display flow. The updated image is confirmed after the e-paper driver initializes; this gives the boot ROM sufficient time to validate the image under the TBYB protocol.
 
