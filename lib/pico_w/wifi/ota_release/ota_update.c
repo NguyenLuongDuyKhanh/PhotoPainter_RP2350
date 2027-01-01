@@ -993,12 +993,34 @@ static bool flash_uf2(FIL *file, uint32_t file_size, uint32_t block_count,
         return false;
     }
 
-    rom_flash_flush_cache();
+    /*
+     * Read back each written block via rom_flash_op with CFLASH_ASPACE_VALUE_STORAGE
+     * and compare against the staged file.
+     *
+     * XIP virtual addresses cannot be used here because the RP2350 QMI ATRANS
+     * registers remap the XIP window to the currently running partition slot.
+     * When the device boots from Slot B, reading XIP address 0x10002000 returns
+     * data from Slot B's corresponding offset, not from Slot A where the new
+     * image was just written.  CFLASH_ASPACE_VALUE_STORAGE bypasses ATRANS and
+     * addresses flash directly, matching the convention used during the write.
+     */
+    uint8_t readback_buf[UF2_PAYLOAD_SIZE] __attribute__((aligned(4)));
     for (uint32_t index = 0; index < block_count; ++index) {
+        uint32_t flash_addr = target_address + index * UF2_PAYLOAD_SIZE;
+        cflash_flags_t rb_flags = {
+            .flags = (CFLASH_OP_VALUE_READ << CFLASH_OP_LSB) |
+                     (CFLASH_SECLEVEL_VALUE_SECURE << CFLASH_SECLEVEL_LSB) |
+                     (CFLASH_ASPACE_VALUE_STORAGE << CFLASH_ASPACE_LSB),
+        };
+        int rb_result = rom_flash_op(rb_flags, flash_addr, UF2_PAYLOAD_SIZE,
+                                     readback_buf);
+        if (rb_result != BOOTROM_OK) {
+            LOG_ERROR("OTA flash read-back failed at block %u (%d)",
+                      (unsigned int)index, rb_result);
+            return false;
+        }
         if (!read_uf2_block(file, index + 1, &block) ||
-            memcmp((const void *)(uintptr_t)
-                       (target_address + index * UF2_PAYLOAD_SIZE),
-                   block.data, UF2_PAYLOAD_SIZE) != 0) {
+            memcmp(readback_buf, block.data, UF2_PAYLOAD_SIZE) != 0) {
             LOG_ERROR("OTA flash read-back verification failed at block %u",
                       (unsigned int)index);
             return false;

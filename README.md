@@ -1,129 +1,72 @@
-# PhotoPainter
+# PhotoPainter RP2350
 
-## Waveshare Electronics
-waveshare electronics</br>
-![waveshare_logo.png](waveshare_logo.png)
+Firmware for a Waveshare 7.3-inch 7-color e-paper display driven by a Raspberry Pi Pico 2 W (RP2350). The device cycles through 7-color BMP images stored on an SD card, with Wi-Fi provisioning, NTP clock display, and OTA firmware update support.
 
 ---
 
-## 中文说明
+## Boot sequence
 
-本例程为 PhotoPainter 的示例代码，友情开源，有bug欢迎反馈。
+The firmware has two boot paths. Which path runs depends on a flag stored in the RP2350's always-on (AON) SRAM, a region that survives P-state sleep but is cleared on a hard reset or power cycle.
 
-相关资料地址：  
-[PhotoPainter - Waveshare Wiki](https://www.waveshare.net/wiki/PhotoPainter)  
+### First boot (fresh power-on or hard reset)
 
-## 图片制作
-一、使用 Photoshop 制作散点图，然后导入到 SD 卡。参考教程：  
-[E-Paper-Floyd-Steinberg - Waveshare Wiki](https://www.waveshare.net/wiki/E-Paper-Floyd-Steinberg)  
+The AON flag is not set, so the full setup flow runs:
 
-二、使用 图片制作工具-由Dr. Fedor G. Sarafanov 分享提供：  
-[Image Tool by Dr. Fedor G. Sarafanov](http://fedorsarafanov.github.io/imagetool/) 
+1. **Hardware init** — peripherals, RTC, SD card, logger.
+2. **Wi-Fi provisioning** — the device starts a Wi-Fi access point and waits up to 20 seconds for a browser client. The user can join a saved network, enter new credentials, upload images, or request an OTA update.
+3. **NTP sync** — connects to the selected network and fetches the current time. Sets the AON timer to the UTC epoch so the wall clock persists through sleep cycles.
+4. **OTA update** (if requested and NTP succeeded) — downloads and flashes the new firmware image.
+5. **Clock display** — shows the current time on the e-paper screen for 60 seconds.
+6. **File list** — scans `/pic` on the SD card, sorts the filenames, and writes the list to `fileList.txt`.
+7. **Photo display** — renders the current BMP image (selected by the saved index in `configuration.json`).
+8. **Index advance** — increments the photo index and saves it to `configuration.json`.
+9. **Gallery mode flag set** — marks AON SRAM so the next boot takes the gallery fast-path.
+10. **P-state sleep** — the AON timer is armed for the configured sleep interval (default 60 seconds), then the device enters P-state. The AON timer fires after the interval and the RP2350 restarts from `main()`.
 
-三、使用我们提供的七色抖动图片转换工具。下载链接：  
-[ConverTo7c_bmp.zip](https://www.waveshare.net/w/upload/e/ea/ConverTo7c_bmp.zip)  
+### Gallery wake (AON timer wake)
 
-### 图片转换工具使用
+The AON flag is set, so the setup flow is skipped entirely:
 
-#### Windows 系统
+1. **Hardware init** — peripherals, RTC, SD card, logger (same as above).
+2. **Flag check** — `rtc_is_gallery_wake()` detects the flag and clears it immediately, so a subsequent hard reset does not inherit gallery mode.
+3. **File list reload** — re-reads `fileList.txt` to restore the in-memory file count (`scanFileNum`).
+4. **Photo display** — renders the next BMP image.
+5. **Index advance** — increments the photo index and saves it to `configuration.json`.
+6. **Gallery mode flag set** — re-arms the flag for the next wake cycle.
+7. **P-state sleep** — same as above.
 
-- **单张图片转换**  
-  将`图片`拖到 `convert.exe` 上即可完成转换。
+This cycle repeats indefinitely. Wi-Fi, NTP, OTA, and the clock screen are not involved in gallery wake cycles.
 
-- **批量转换图片**  
-  将`图片`、`convert.exe` 和 `converterTo7color_all.cmd` 放在同一个文件夹中，然后双击 `converterTo7color_all.cmd` 文件即可进行批量转换。
+### Interrupting gallery mode
 
-#### MAC 系统：
+A hard reset or power cycle clears the AON SRAM, which clears the gallery flag. The next boot runs the full setup flow, allowing Wi-Fi reconfiguration, image uploads, or a firmware update.
 
-将`图片`、`convert`、`converterTo7color_all` 放在一个文件夹
+### Sequence diagram
 
-打开终端，进入对应的文件夹
-> cd xxxx/xxx/xxx/
-
-- **单张图片转换**  
-  输入命令，给予 `convert` 可执行权限
-  >sudo chmod +x convert
-  
-  转换图片
-  >./convert 图片名称
-
-- **批量转换图片**  
-  要先对 `convert` 文件进行权限操作给予后才行
-  
-  输入命令，给予 `converterTo7color_all.sh` 可执行权限
-  >sudo chmod +x converterTo7color_all.sh
-
-  转换图片
-  >./converterTo7color_all.sh
-
----
-
-## English
-
-This example code is for PhotoPainter, which is open-sourced in a friendly manner. If you find any bugs, please feel free to report them.
-
-Related documentation can be found at:  
-[PhotoPainter - Waveshare Wiki](https://www.waveshare.com/wiki/PhotoPainter)  
-
-## Image Preparation
-1.Using Photoshop to create a dithered image and then importing it to an SD card. For a tutorial, please refer to:  
-[E-Paper-Floyd-Steinberg - Waveshare Wiki](https://www.waveshare.com/wiki/E-Paper_Floyd-Steinberg)  
-
-2.Use the image-making tool - courtesy of Dr. Fedor G. Sarafanov:  
-[Image Tool by Dr. Fedor G. Sarafanov](http://fedorsarafanov.github.io/imagetool/) 
-
-3.Using our provided 7-color dithering image conversion tool. Download link:  
-[ConverTo7c_bmp.zip](https://files.waveshare.com/upload/e/ea/ConverTo7c_bmp.zip)  
-
-### How to Use the Image Conversion Tool
-
-#### For Windows:
-
-- **Single Image Conversion**  
-  Drag the image onto `convert.exe` to complete the conversion.
-
-- **Batch Image Conversion**   
-  Place the `images`, `convert.exe`, and `converterTo7color_all.cmd` in the same folder. Double-click the `converterTo7color_all.cmd` file to perform batch conversion.
-
-#### For MAC:
-
-Place the `images`, `convert` and `converterTo7color_all` in the same folder.
-
-Open the terminal and navigate to the corresponding folder:
-> cd xxxx/xxx/xxx/
-
-- **Single Image Conversion**  
-  Grant execution permission to `convert`:
-  >sudo chmod +x convert
-  
-  Convert the image:
-  >./convert image_name
-
-- **Batch Image Conversion**  
-  You need to first grant execution permissions to the `convert` file.
-
-  Grant execution permission to `converterTo7color_all.sh`:
-  >sudo chmod +x converterTo7color_all.sh
-
-  Convert the images:
-  >./converterTo7color_all.sh
-
-## SD-card logs
-
-When an SD card is available, the application writes a copy of each log line
-to the `logs` folder. Log files are named with the date and the first log
-line's time (`YYYY-MM-DD_HH-MM.log`) and rotate at 8 KiB or when the date
-changes. A numeric suffix distinguishes files created in the same minute.
-
-During the temporary Wi-Fi setup access point, open the device dashboard to
-view the access-point SSID and IP address. The `/wifi` page scans for nearby
-networks, and `/images` lists files in `/pic`, previews BMPs on demand, and
-removes files. It accepts browser-decodable BMP, JPEG, PNG, WebP, GIF, and AVIF
-images, converts them locally in the browser to the display's seven-color BMP
-format, then streams the converted file (up to 5 MiB) and original image (up
-to 25 MiB) to `/pic` and `/pic_raw` on the card. Existing files are preserved
-by adding a numeric suffix when needed. See
-[CONFIGURATION_WEB_APP_INSTRUCTIONS.md](./CONFIGURATION_WEB_APP_INSTRUCTIONS.md)
-for setup, saved-network, and upload details.
-
----
+```
+Power on / hard reset
+        │
+        ▼
+  Hardware init
+  Wi-Fi provisioning
+  NTP sync
+  OTA (if requested)
+  Clock display
+  File list scan
+  Photo display ──► Index advance
+        │
+        ▼
+  Set gallery flag
+  Enter P-state sleep
+        │
+  (AON timer fires)
+        │
+        ▼
+  Hardware init
+  Gallery flag? ──yes──► File list reload
+                          Photo display ──► Index advance
+                          Set gallery flag
+                          Enter P-state sleep
+                                │
+                          (repeats)
+```

@@ -203,12 +203,13 @@ extern "C"
     void mpu6050_set_clock_source(struct mpu6050 *self, enum MPU6050_CLOCK_SOURCE clock_source);
 
     /**
-     * @brief Puts the MPU6050 into sleep mode if set to 0. If set to 1, the device awakes.
+     * @brief Enables MPU6050 sleep mode when state is nonzero; clears it when state is zero.
      * 
      * @param mpu6050_t* self: Reference to itself 
      * @param uint8_t state: State to put the device in
+     * @return uint8_t: 1 if the register update succeeded, otherwise 0
      */
-    void mpu6050_set_sleep_enabled(struct mpu6050 *self, uint8_t state);
+    uint8_t mpu6050_set_sleep_enabled(struct mpu6050 *self, uint8_t state);
 
     /**
      * @brief Returns the WHO_AM_I identification of the device, which is always by default 0x68.

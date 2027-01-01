@@ -7,7 +7,7 @@ void mpu6050_run_startup_diagnostics(i2c_inst_t *i2c_instance)
 {
     mpu6050_t mpu6050 = mpu6050_init(i2c_instance, MPU6050_ADDRESS_A0_GND);
     if (!mpu6050_begin(&mpu6050)) {
-        LOG_ERROR("MPU6050 not found");
+        LOG_ERROR("MPU6050 initialization failed");
         return;
     }
 
@@ -50,4 +50,8 @@ void mpu6050_run_startup_diagnostics(i2c_inst_t *i2c_instance)
               activities->isNegActivityOnY,
               activities->isPosActivityOnZ,
               activities->isNegActivityOnZ);
+
+    if (!mpu6050_set_sleep_enabled(&mpu6050, true)) {
+        LOG_ERROR("Failed to put MPU6050 into sleep mode");
+    }
 }

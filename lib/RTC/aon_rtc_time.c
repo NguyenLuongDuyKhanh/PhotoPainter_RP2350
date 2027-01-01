@@ -12,6 +12,7 @@
 
 static uint32_t __persistent_data(run_count);
 static bool __persistent_data(aon_timer_started);
+static bool __persistent_data(gallery_mode_pending);
 
 bool rtc_set_system_time_from_ntp(time_t epoch)
 {
@@ -59,4 +60,20 @@ void rtc_timer_set(uint32_t sleep_duration_ms)
     int rc = low_power_pstate_for_ms(sleep_duration_ms, NULL, NULL);
     LOG_ERROR("low_power_pstate_for_ms returned error %d", rc);
     hard_assert(false);
+}
+
+void rtc_set_gallery_mode(void)
+{
+    gallery_mode_pending = true;
+    LOG_INFO("Gallery mode set: next boot will skip setup");
+}
+
+bool rtc_is_gallery_wake(void)
+{
+    if (!gallery_mode_pending) {
+        return false;
+    }
+    gallery_mode_pending = false;
+    LOG_INFO("Gallery wake detected");
+    return true;
 }

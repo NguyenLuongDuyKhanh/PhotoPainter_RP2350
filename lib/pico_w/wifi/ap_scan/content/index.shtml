@@ -46,7 +46,7 @@
                 </div>
                 <div>
                     <dt>Firmware version</dt>
-                    <dd><!--#firmware_version--></dd>
+                    <dd>v<!--#firmware_version--></dd>
                 </div>
             </dl>
         </section>
@@ -61,10 +61,14 @@
                 <label class="settings-label" for="sleep_secs">Sleep between pictures (seconds)</label>
                 <div class="settings-row">
                     <input class="settings-input" type="number" id="sleep_secs" name="sleep_secs"
-                           min="1" max="86400" required value="<!--#sleep_secs-->">
+                           min="1" max="86400" required value="<!--#sleep_secs-->"
+                           aria-describedby="sleep_secs_hint">
                     <button class="settings-save" type="submit">Save</button>
                 </div>
-                <p class="settings-hint">Minimum 1 s &middot; Maximum 86400 s (24 h). Takes effect on the next wake cycle.</p>
+                <p class="settings-hint" id="sleep_secs_hint">
+                    Current setup: <strong><!--#sleep_secs--> seconds</strong>.
+                    Minimum 1 s &middot; Maximum 86400 s (24 h). Takes effect on the next wake cycle.
+                </p>
             </form>
         </section>
         <footer class="footer">PhotoPainter &middot; Local Wi-Fi setup</footer>

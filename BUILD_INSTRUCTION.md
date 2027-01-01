@@ -1,63 +1,109 @@
 # Build Instructions
 
-Configure the project with CMake and select the logging verbosity using
-`LOG_LEVEL`. The level includes all more severe levels:
+Configure with CMake from the `PhotoPainter_RP2350` directory. This project
+targets the RP2350; use an RP2350 board such as `pico2_w`, not the RP2040 board
+`pico`. CMake caches the board per build directory, so use a fresh build
+directory if an existing one was configured for a different board. An RP2040
+configuration does not provide the RP2350 P-state API.
 
-The firmware version is defined once in [`firmware.json`](./firmware.json).
-CMake reads the `version` field when configuring and compiles it into the
-firmware, so the startup console and SD log report the same value.
+`LOG_LEVEL` accepts `ERROR` (errors only), `INFO` (errors and informational
+messages), or `DEBUG` (all three levels); it defaults to `DEBUG`. The firmware
+version is defined in [`firmware.json`](./firmware.json) and compiled into the
+firmware.
 
-- `ERROR`: errors only
-- `INFO`: errors and informational messages
-- `DEBUG`: errors, informational messages, and debug messages
-
-For example:
-
-```sh
-cmake -S . -B build -DPICO_BOARD=pico2_w -DLOG_LEVEL=INFO 
-cmake --build build -j4
-```
-
-Replace `INFO` with `ERROR` or `DEBUG` as needed. If `LOG_LEVEL` is omitted,
-it defaults to `DEBUG`.
-
-This project targets the RP2350. Set `PICO_BOARD` to an RP2350 board (the
-existing project build uses `pico2_w`). If a build directory was previously
-configured for the RP2040 board `pico`, CMake may reuse that cached target.
-That configuration does not provide the RP2350 P-state API, so compiling
-`low_power_pstate_for_ms` can fail with an implicit-declaration error. Change
-the board setting and reconfigure; if the cached build still targets RP2040,
-use the fresh-build steps below.
-
-## Fresh build
-
-To remove the CMake cache, fetched dependencies, and all other generated build
-files, run these commands from the `PhotoPainter_RP2350` directory:
+Use the following commands to configure, build a target, or list the targets
+available in the configured build:
 
 ```sh
-rm -rf build
-cmake -S . -B build -DLOG_LEVEL=INFO -DPICO_BOARD=pico2_w
-cmake --build build
+mkdir build
+cmake -S . -B build -DPICO_BOARD=pico2_w -DLOG_LEVEL=INFO
+cmake --build build --target epd -j4
+cmake --build build --target ota_release_assets -j4
+cmake --build build --target help
+cmake --build build -t clean
 ```
 
-The configure step will download nlohmann/json and LVGL again. If you use a
-different build directory, remove that directory instead of `build`.
+`epd` builds the firmware and its standard outputs (including
+`build/epd.uf2`). `ota_release_assets` depends on `epd` and also packages
+`release/epd.uf2`, `release/ota-manifest.json`, and
+`release/ota-partition-table.uf2`; build this target when preparing OTA
+assets. A normal build without `--target` builds all default targets, including
+`ota_release_assets`. The target help command lists other targets available
+for the current configuration, including component libraries and any example
+executables.
 
 On the first CMake configure for a build directory, CMake fetches
 nlohmann/json v3.11.3 and LVGL v8.1.0 into `build/_deps`; their source files do
 not need to be kept in `lib/`. The firmware writes a sample object to
 `sample.json` at the root of an available SD card during startup.
 
+## External libraries
+
+The project uses four external libraries. Two are fetched automatically at
+CMake configure time; two are vendored copies committed directly into `lib/`.
+No manual download steps are required for a normal build.
+
+### Fetched at configure time (`build/_deps/`)
+
+CMake's `FetchContent` module downloads these on the first `cmake -S . -B build`
+run. Subsequent runs and builds use the cached copy in `build/_deps/` without
+re-fetching.
+
+| Library | Version fetched | CMakeLists location |
+|---------|----------------|---------------------|
+| [nlohmann/json](https://github.com/nlohmann/json) | v3.11.3 | root `CMakeLists.txt` |
+| [LVGL](https://github.com/lvgl/lvgl) | v8.1.0 | root `CMakeLists.txt` |
+
+**nlohmann/json** is added as a header-only `INTERFACE` library. The single
+amalgamated header `single_include/nlohmann/json.hpp` is its only consumed
+artifact. It is used in `lib/json_sample.cpp` for reading and writing
+`configuration.json` on the SD card. CMake sets `JSON_NOEXCEPTION` for that
+translation unit so exception paths are compiled out, which avoids linking
+exception-handling runtime on bare-metal.
+
+**LVGL** v8 is compiled from all `.c` files under `lvgl_SOURCE_DIR/src/`. It
+is built with `LV_CONF_SKIP` and `LV_FONT_MONTSERRAT_48=1`; display driver
+configuration is supplied at compile time by `examples/inc/lv_conf.h`. LVGL
+renders the clock screen on the 7.3-inch e-paper display.
+
+Both libraries are shallow clones (`GIT_SHALLOW TRUE`), so git fetches only the
+tagged commit rather than the full repository history.
+
+If the network is unreachable at configure time, CMake aborts with a fatal
+error. Delete `build/` and re-run `cmake -S . -B build …` once the network is
+available.
+
+### Vendored copies (`lib/`)
+
+These libraries are committed directly into the repository under `lib/`. They
+require no separate download or submodule initialization.
+
+**`lib/FatFs_SPI`** — SD card driver and FAT filesystem layer.  
+Upstream: [carlk3/no-OS-FatFS-SD-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SPI-RPi-Pico).  
+The copy contains FatFs R0.14a (`ff14a/source/`) combined with carlk3's
+SPI-based SD card driver (`sd_driver/`). The `hw_config.c` file from upstream
+is excluded from the build (`CMakeLists.txt` comments it out); the project
+supplies its own hardware configuration in `lib/Config/hw_config.c`. The
+`FatFs_SPI` CMake target is an `INTERFACE` library that links
+`hardware_spi`, `hardware_dma`, and `pico_stdlib`.
+
+**`lib/mpu6050`** — MPU-6050 six-axis IMU driver.  
+Upstream: [HumansAreWeak/rpi-pico-mpu6050](https://github.com/HumansAreWeak/rpi-pico-mpu6050).  
+The copy builds a static library `haw_mpu6050` from `src/MPU6050.c` and
+`src/mpu6050_app.c`. It is added to the build with `EXCLUDE_FROM_ALL` so it
+is compiled only when `epd` links against it, not as a top-level default
+target. The upstream `CMakeLists.txt` calls `pico_sdk_init()` and
+`project()` independently; the top-level build uses
+`add_subdirectory(lib/mpu6050 EXCLUDE_FROM_ALL)` to incorporate it as a
+sub-build without re-initializing the SDK.
+
+---
+
 ## Firmware version and OTA release assets
 
 The version in [`firmware.json`](./firmware.json) is compiled into the
-firmware. A full default build (`cmake --build build`) also creates the OTA
-release files in the root `release/` directory. To build the firmware and OTA
-assets without unrelated targets, run:
-
-```sh
-cmake --build build --target ota_release_assets
-```
+firmware. The OTA assets are generated in the root `release/` directory by the
+`ota_release_assets` target described above.
 
 The generated files are:
 

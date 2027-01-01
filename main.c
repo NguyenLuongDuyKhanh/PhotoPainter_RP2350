@@ -125,6 +125,42 @@ int main(void)
     LOG_INFO("Firmware version: %s", FIRMWARE_VERSION);
     LOG_INFO("Init...");
 
+    /* --- Gallery wake fast-path ---
+     * If the previous cycle set gallery mode before sleeping, skip Wi-Fi
+     * provisioning, NTP, OTA, and the clock display entirely.  Just reload
+     * the file list so scanFileNum is valid, refresh the next photo, and
+     * go back to sleep.
+     */
+    if (rtc_is_gallery_wake()) {
+        LOG_INFO("Gallery wake: skipping setup, refreshing next photo");
+        if (isCard) {
+            if (Mode == 0) {
+                sdScanDir();
+                file_sort();
+            } else if (Mode == 1) {
+                sdScanDir();
+            } else {
+                file_cat();
+            }
+        }
+        DEV_Delay_ms(1000);
+        rtcRunAlarm(Time, alarmTime);
+        gpio_set_irq_enabled_with_callback(CHARGE_STATE,
+            GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL, true,
+            chargeState_callback);
+        run_display(Time, alarmTime, isCard);
+        /* updatePathIndex() is called inside EPD_7in3f_display_BMP(); do not
+         * call it again here. */
+        watchdog_disable();
+        LOG_INFO("Gallery wake: watchdog disabled, sleeping again");
+        uint32_t sleep_s = config_get_sleep_interval_s();
+        LOG_INFO("Gallery sleep interval: %u s", (unsigned int)sleep_s);
+        rtc_set_gallery_mode();
+        rtc_timer_set(sleep_s * 1000u);
+        powerOff();
+        return 0;
+    }
+
     char selected_ssid[33];
     char selected_password[65];
     bool update_requested = false;
@@ -195,11 +231,14 @@ int main(void)
         
     }
     run_display(Time, alarmTime, isCard);
-    
+    /* updatePathIndex() is called inside EPD_7in3f_display_BMP(); do not
+     * call it again here. */
+
     watchdog_disable();
     LOG_INFO("watch dog disabled and power off ...");
     uint32_t sleep_s = config_get_sleep_interval_s();
     LOG_INFO("Gallery sleep interval: %u s", (unsigned int)sleep_s);
+    rtc_set_gallery_mode();
     rtc_timer_set(sleep_s * 1000u);
     powerOff(); // BAT off
 

@@ -44,13 +44,18 @@
 #define MOT_DETECT_CTRL 0x69
 #define USER_CTRL 0x6A  // User Control
 #define PWR_MGMT_1 0x6B // Power Management 1
+#define PWR_MGMT_1_SLEEP (1u << 6)
 #define WHO_AM_I 0x75   // Who Am I
 
 #define GRAVITY_CONSTANT 9.80665f
 
 int i2c_read_reg(struct i2c_information *i2c, const uint8_t reg, uint8_t *buf, const size_t len)
 {
-    i2c_write_blocking(i2c->instance, i2c->address, &reg, 1, true);
+    int write_result = i2c_write_blocking(i2c->instance, i2c->address, &reg, 1, true);
+    if (write_result != 1)
+    {
+        return write_result;
+    }
     return i2c_read_blocking(i2c->instance, i2c->address, buf, len, false);
 }
 
@@ -136,7 +141,10 @@ uint8_t mpu6050_begin(struct mpu6050 *self)
     mpu6050_set_clock_source(self, MPU6050_CLOCK_INTERNAL); // Default Clock
     mpu6050_set_range(self, MPU6050_RANGE_4G);              // Default Range
     mpu6050_set_scale(self, MPU6050_SCALE_500DPS);          // Default Scale
-    mpu6050_set_sleep_enabled(self, 0);                     // Disable Sleep Mode
+    if (!mpu6050_set_sleep_enabled(self, 0))
+    {
+        return 0;
+    }
 
     return 1;
 }
@@ -265,19 +273,24 @@ void mpu6050_set_clock_source(struct mpu6050 *self, enum MPU6050_CLOCK_SOURCE cl
     i2c_write_blocking(self->i2c.instance, self->i2c.address, data, 2, false);
 }
 
-void mpu6050_set_sleep_enabled(struct mpu6050 *self, uint8_t state)
+uint8_t mpu6050_set_sleep_enabled(struct mpu6050 *self, uint8_t state)
 {
-    uint8_t data[2] = {PWR_MGMT_1};
+    uint8_t power_management_1;
+    if (i2c_read_reg(&self->i2c, PWR_MGMT_1, &power_management_1, 1) != 1)
+    {
+        return 0;
+    }
     if (state)
     {
-        data[1] = 1;
+        power_management_1 |= PWR_MGMT_1_SLEEP;
     }
     else
     {
-        data[1] = 0;
+        power_management_1 &= (uint8_t)~PWR_MGMT_1_SLEEP;
     }
 
-    i2c_write_blocking(self->i2c.instance, self->i2c.address, data, 2, false);
+    uint8_t data[2] = {PWR_MGMT_1, power_management_1};
+    return i2c_write_blocking(self->i2c.instance, self->i2c.address, data, 2, false) == 2;
 }
 
 uint8_t mpu6050_who_am_i(struct mpu6050 *self)
