@@ -48,6 +48,43 @@ nlohmann/json v3.11.3 and LVGL v8.1.0 into `build/_deps`; their source files do
 not need to be kept in `lib/`. The firmware writes a sample object to
 `sample.json` at the root of an available SD card during startup.
 
+## Firmware version and OTA release assets
+
+The version in [`firmware.json`](./firmware.json) is compiled into the
+firmware. A full default build (`cmake --build build`) also creates the OTA
+release files in the root `release/` directory. To build the firmware and OTA
+assets without unrelated targets, run:
+
+```sh
+cmake --build build --target ota_release_assets
+```
+
+The generated files are:
+
+- `release/epd.uf2`: firmware image
+- `release/ota-manifest.json`: board, version, size, and SHA-256
+- `release/ota-partition-table.uf2`: RP2350 A/B partition table for one-time
+  device setup
+
+`release/` is ignored by Git; these are build outputs, not source files. The
+packaging target checks the firmware UF2 against the configured application
+slots and uses the Pico SDK's version-matched `picotool` to generate the
+partition-table UF2. A separate `picotool` apt package is not required.
+
+To publish a release, update `version` in `firmware.json`, commit the release
+changes, then push a matching version tag. For example, if the version is
+`1.2.3`:
+
+```sh
+git tag -a v1.2.3 -m "Release v1.2.3"
+git push origin v1.2.3
+```
+
+The GitHub Actions workflow builds the same OTA assets in its clean runner and
+attaches them to the release. It rejects tags that do not match
+`firmware.json`. See the [OTA guide](./ProgressNotes/OTA.md) for device setup,
+update behavior, and release details.
+
 ## NTP time, AON timer, and low-power cycle
 
 After a successful NTP sync, the firmware passes the UTC Unix timestamp to

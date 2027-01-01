@@ -23,7 +23,6 @@ jobs:
             gcc-arm-none-eabi \
             libnewlib-arm-none-eabi \
             libstdc++-arm-none-eabi-newlib \
-            picotool \
             python3
 
       - name: Check out Pico SDK
@@ -34,87 +33,13 @@ jobs:
           path: pico-sdk
           submodules: recursive
 
-      - name: Verify release version
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          version = json.loads(Path("firmware.json").read_text())["version"]
-          tag_version = os.environ["GITHUB_REF_NAME"].removeprefix("v")
-          if version != tag_version:
-              raise SystemExit(
-                  f"Tag version {tag_version!r} does not match firmware.json "
-                  f"version {version!r}"
-              )
-          PY
-
-      - name: Build firmware
+      - name: Build firmware and release assets
         run: |
           cmake -S . -B build \
             -DPICO_SDK_PATH="${GITHUB_WORKSPACE}/pico-sdk" \
             -DPICO_BOARD=pico2_w \
             -DPICO_PLATFORM=rp2350-arm-s
           cmake --build build --parallel
-
-      - name: Create OTA release assets
-        run: |
-          mkdir -p release
-          cp build/epd.uf2 release/epd.uf2
-          picotool partition create \
-            lib/pico_w/wifi/ota_release/partition_table.json \
-            release/ota-partition-table.uf2 \
-            --abs-block
-          python3 - <<'PY'
-          import hashlib
-          import json
-          import struct
-          from pathlib import Path
-
-          firmware = Path("release/epd.uf2").read_bytes()
-          if not firmware or len(firmware) > 4 * 1024 * 1024 or len(firmware) % 512:
-              raise SystemExit("Built UF2 has an invalid size")
-          blocks = [firmware[offset:offset + 512]
-                    for offset in range(0, len(firmware), 512)]
-          magic_start_0, magic_start_1, flags, _, payload_size, block_number, \
-              metadata_blocks, _ = struct.unpack_from("<8I", blocks[0])
-          magic_end, = struct.unpack_from("<I", blocks[0], 508)
-          if (magic_start_0, magic_start_1, magic_end) != (
-                  0x0A324655, 0x9E5D5157, 0x0AB16F30):
-              raise SystemExit("First UF2 block is missing its markers")
-          if not flags & 0x8000 or flags & 0x1 or payload_size != 256 \
-                  or block_number != 0 or metadata_blocks != 2:
-              raise SystemExit("First UF2 block is not valid absolute metadata")
-          data_blocks = blocks[1:]
-          if len(data_blocks) * 256 > 1744 * 1024:
-              raise SystemExit("Firmware payload exceeds an OTA application slot")
-          for index, block in enumerate(data_blocks):
-              (magic_start_0, magic_start_1, flags, target, payload_size,
-               block_number, number_of_blocks, family_id) = struct.unpack_from(
-                   "<8I", block
-               )
-              magic_end, = struct.unpack_from("<I", block, 508)
-              if ((magic_start_0, magic_start_1, magic_end) != (
-                      0x0A324655, 0x9E5D5157, 0x0AB16F30)
-                  or flags & (0x8000 | 0x1)
-                  or not flags & 0x2000
-                  or target != 0x10000000 + index * 256
-                  or payload_size != 256
-                  or block_number != index
-                  or number_of_blocks != len(data_blocks)
-                  or family_id != 0xE48BFF59):
-                  raise SystemExit(f"Invalid RP2350 application UF2 block {index}")
-          manifest = {
-              "version": json.loads(Path("firmware.json").read_text())["version"],
-              "board": "pico2_w",
-              "size": len(firmware),
-              "sha256": hashlib.sha256(firmware).hexdigest(),
-          }
-          Path("release/ota-manifest.json").write_text(
-              json.dumps(manifest, indent=2) + "\n"
-          )
-          PY
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2

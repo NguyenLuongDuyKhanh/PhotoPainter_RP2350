@@ -129,6 +129,43 @@ pico_enable_stdio_uart(epd 1)
 # create map/bin/hex/uf2 file etc.
 pico_add_extra_outputs(epd)
 
+if(NOT TARGET picotool)
+    message(FATAL_ERROR "The Pico SDK did not provide picotool")
+endif()
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+set(OTA_RELEASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/release")
+set(OTA_RELEASE_FILES
+    "${OTA_RELEASE_DIR}/epd.uf2"
+    "${OTA_RELEASE_DIR}/ota-manifest.json"
+    "${OTA_RELEASE_DIR}/ota-partition-table.uf2"
+)
+set(OTA_PARTITION_TABLE
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib/pico_w/wifi/ota_release/partition_table.json")
+set(OTA_RELEASE_SCRIPT
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/create_ota_release.py")
+
+add_custom_command(
+    OUTPUT ${OTA_RELEASE_FILES}
+    COMMAND "${Python3_EXECUTABLE}" "${OTA_RELEASE_SCRIPT}"
+        --firmware "${CMAKE_CURRENT_BINARY_DIR}/epd.uf2"
+        --firmware-metadata "${CMAKE_CURRENT_SOURCE_DIR}/firmware.json"
+        --partition-table "${OTA_PARTITION_TABLE}"
+        --picotool "$<TARGET_FILE:picotool>"
+        --output-dir "${OTA_RELEASE_DIR}"
+    DEPENDS
+        epd
+        "${CMAKE_CURRENT_BINARY_DIR}/epd.uf2"
+        "${CMAKE_CURRENT_SOURCE_DIR}/firmware.json"
+        "${OTA_PARTITION_TABLE}"
+        "${OTA_RELEASE_SCRIPT}"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMENT "Generating OTA release files"
+    VERBATIM
+)
+add_custom_target(ota_release_assets ALL DEPENDS ${OTA_RELEASE_FILES})
+
 target_link_libraries(
     epd 
     LVGL 
